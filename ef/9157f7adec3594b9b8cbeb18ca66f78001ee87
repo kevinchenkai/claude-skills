@@ -1,0 +1,41 @@
+skills/wps365-cli/scripts/airpage_insert_markdown.py
+  s_2e3f90ceee12e4::t_e74e0a285bf77e 150
+  s_2e3f90ceee12e4::t_756ed366482280 174-189
+  s_2e3f90ceee12e4::t_27947ca68b5e95 114-132,139
+  s_2e3f90ceee12e4::t_893585e4500860 36-38,87,96,98,190-194,208,215-216,224,264,299,302,360,375,399-401,410
+skills/wps365-cli/scripts/_airpage_common.py
+  s_2e3f90ceee12e4::t_c142895456dcd1 402-492
+  s_2e3f90ceee12e4::t_6c308352575376 347-348,359-366
+skills/wps365-cli/tests/test_insert_markdown_readback.py
+  s_2e3f90ceee12e4::t_87cf6d337a5eaf 1-201
+skills/wps365-cli/SKILL.md
+  s_2e3f90ceee12e4::t_fdecd1d66e9720 65-66
+skills/wps365-cli/references/airpage-existing-doc-insertion.md
+  s_2e3f90ceee12e4::t_f9526024f4811b 57-58,86-87,91-94,107-117
+skills/wps365-cli/references/airpage-rich-media.md
+  s_2e3f90ceee12e4::t_f5ba89439427bf 168-174
+skills/wps365-cli/references/demos.md
+  s_2e3f90ceee12e4::t_8cc8bdb3604068 414-433,453
+skills/wps365-cli/scripts/airpage_publish.py
+  s_2e3f90ceee12e4::t_f8a707a244c6f8 15-16,39-40,184,216,225,287-289,319
+skills/wps365-cli/scripts/airpage_put.py
+  s_2e3f90ceee12e4::t_732b3ddfac5884 18-19,46,68,72,95-96,100-102
+skills/wps365-cli/tests/test_markdown_insert_retry.py
+  s_2e3f90ceee12e4::t_290f6997939155 58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.2",
+  "base_commit_sha": "ef9157f7adec3594b9b8cbeb18ca66f78001ee87",
+  "prompts": {},
+  "sessions": {
+    "s_2e3f90ceee12e4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "cf6e7fae-7c16-41d6-810c-3a1009835f0b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Kevin <kevinchenkai@126.com>"
+    }
+  }
+}
