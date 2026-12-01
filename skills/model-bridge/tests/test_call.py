@@ -741,7 +741,7 @@ class AgyTests(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr)
         result = json.loads(process.stdout)
         self.assertEqual((result["status"], result["text"]), ("ok", "review completed"))
-        self.assertEqual(result["requested_model"], "gemini-3.8-flash-medium")
+        self.assertEqual(result["requested_model"], "gemini-4-hydrogen-medium")
         record = json.loads(self.record.read_text())
         self.assertEqual(record["args"][record["args"].index("--output-format") + 1], "stream-json")
         self.assertNotIn("-p", record["args"])

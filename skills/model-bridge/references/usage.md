@@ -149,7 +149,7 @@ Cursor 使用只读 `--mode ask`，新生成的空工作目录使用专门的 `-
 ### 调 agy（Antigravity / Gemini）
 
 ```bash
-python3 "$BRIDGE" run agy --task ask --model gemini-3.8-flash-medium --prompt '用一句话解释幂等性。'
+python3 "$BRIDGE" run agy --task ask --model gemini-4-hydrogen-medium --prompt '用一句话解释幂等性。'
 python3 "$BRIDGE" run agy --task image --prompt '生成一张水彩风格的江南古镇雨巷插画，横幅，无文字。'
 python3 "$BRIDGE" run agy --task image --image /absolute/path/ref.jpg --prompt '保留构图，改为夜晚。'
 ```

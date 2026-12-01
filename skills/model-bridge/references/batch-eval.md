@@ -47,7 +47,7 @@ python3 "$BRIDGE" batch --items items.jsonl --template template.txt \
 | codex | `~/.codex/models_cache.json` 里的 `slug` | 例：`gpt-6-luna`、`gpt-6-sol`、`gpt-6.1-sol`、`gpt-5.6-luna`；effort 用 `--effort` |
 | claude | 模型 ID 如 `claude-haiku-5-5`、`claude-sonnet-5-5` | effort 只接受 `low/medium/high/xhigh/max` |
 | grok | `grok models` | `grok-4.7` + `--effort high` |
-| agy | `agy models` | `gemini-3.8-flash-medium` 等，档位写在 ID 里 |
+| agy | `agy models` | `gemini-4-hydrogen-medium` 等，档位写在 ID 里（Hydrogen 另有 xhigh） |
 
 `call.py doctor` 会同时检查各家是否已登录。
 
@@ -81,6 +81,7 @@ Haiku 5.5 对 gpt-6-luna（2026-10-08/09 评测与标注实验，low 档，每�
 
 | 通道 · 模型 | 答对（严格 / 只看内容） | 短答格式合规 | 耗时 均值 / 中位 | 输出 token | 单次成本 |
 |---|---|---|---|---|---|
+| agy `gemini-4-hydrogen-medium`（11-16） | **43** / 43 | 24/24 | 14.3 / 13.1 s | 906 | 订阅额度 |
 | agy `gemini-3.8-flash-medium` | **43** / 43 | 24/24 | 16.3 / 14.5 s | 1099 | 订阅额度 |
 | cursor `deepseek-v41-flash-1017-high`（11-03） | 42 / 42 | 24/24 | 12.6 / 12.0 s | 403 | ≈0.001% Other 池（按平台平均单价估） |
 | cursor `grok-4.7-low` | 42 / 42 | 24/24 | 22.3 / 18.8 s | 733 | ≈0.006% Cursor 池 |
@@ -109,6 +110,11 @@ Haiku 5.5 对 gpt-6-luna（2026-10-08/09 评测与标注实验，low 档，每�
   - 按题对比：与 grok-4.7-low 是各对 2 题，分不出；只有它错的是 math-1670（其他 12 个配置全对）。
   - 成本：11-03 平台读数是 6570.3 万 token 占 Other 池 4.5%，约 0.07%/百万 token。同一读数里 GLM 约 0.23、Haiku 约 0.38、luna 约 1.10。
   - 这是含缓存读取的平均单价，随用法变化。表中单次成本是用它乘每次约 1.55 万 token 估的，未用本轮用量校准；批量跑之前先探路几次，再看用量页。
+- **`gemini-4-hydrogen-medium`**（11-16 起是 agy 默认）：48 题严格 43、只看内容 43、短答格式 24/24，与被它替换的 `gemini-3.8-flash-medium` **同分**，中位 13.1 秒（快 1.4 秒）、输出 token 906（少约 18%）。
+  - 逐题只差 2 题，各对 1 题（Hydrogen 多对 ocnli-110，少对 tnews-335），p=1.00，**分不出高下**；这轮比 10-16 那轮晚一个月，差异也可能只是隔天波动。
+  - 与表中其他配置两两比，只有自己对的题最多 5 题、只有对方对的最多 1 题，p 全部 ≥0.06，没有一项达到显著。
+  - 失分 5 题：clue_ner-904、math-1870、tnews-525 是 9 个配置全错；math-1798、tnews-335 只有 1 个配置答对。
+  - Hydrogen 另有 `xhigh` 档未测；`--effort` 只验证过 low/medium/high，xhigh 须写进模型 ID。
 
 ## 4. 写法要点（都是踩过的）
 1. **一批 ≤10 个样本**（长样本更少），每个样本带唯一 id。**返回的 id 必须与本批完全一致**才算完成——
