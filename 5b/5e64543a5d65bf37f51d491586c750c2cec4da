@@ -1,0 +1,27 @@
+skills/model-bridge/SKILL.md
+  s_c39f58cc715bbe::t_b2a3badc994b5f 79,101-104
+skills/model-bridge/references/batch-eval.md
+  s_c39f58cc715bbe::t_cfa223fbd97aec 50,84,113-117
+skills/model-bridge/references/usage.md
+  s_c39f58cc715bbe::t_8adfd5f1654ff7 152
+skills/model-bridge/scripts/call.py
+  s_c39f58cc715bbe::t_4638862791e739 23
+skills/model-bridge/tests/test_call.py
+  s_c39f58cc715bbe::t_6625d49b1e6885 744
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.2",
+  "base_commit_sha": "5b5e64543a5d65bf37f51d491586c750c2cec4da",
+  "prompts": {},
+  "sessions": {
+    "s_c39f58cc715bbe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_c39f58cc715bbe",
+        "model": "unknown"
+      },
+      "human_author": "Kevin <kevinchenkai@126.com>"
+    }
+  }
+}
