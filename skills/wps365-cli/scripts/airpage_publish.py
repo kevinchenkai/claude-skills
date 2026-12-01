@@ -12,7 +12,8 @@ Requires Pillow (pip install Pillow) — the only third-party dependency.
 The script converts long Markdown in H2-sized chunks, uploads each unique local
 image as an AirPage attachment, binds picture.attrs.sourceKey, inserts blocks,
 and validates the resulting structure. Headings such as "## 3. 标题" / "### 2.1 标题"
-would become auto-numbered list headings with the digits removed; the script
+would become auto-numbered list headings with the digits removed, and table cells
+such as "| 1. 采集 |" one-item ordered lists that all render as "1."; the script
 writes the literal numbers back before insertion unless --keep-auto-numbering. A partial document created by this run is
 deleted if publishing fails.
 """
@@ -35,8 +36,8 @@ except ImportError:  # 唯一的第三方依赖：读图片原始宽高用
 
 # 附件上传三步协议与 CLI 调用统一走公共模块，避免同名不同签名的实现漂移。
 from _airpage_common import (
-    cli, document_title, list_numbered_headings, markdown_lines_outside_fences, restore_numbered_headings,
-    set_native_title, upload_attachment,
+    cli, document_title, list_numbered_headings, list_numbered_table_cells, markdown_lines_outside_fences,
+    restore_numbered_headings, restore_numbered_table_cells, set_native_title, upload_attachment,
 )
 
 
@@ -180,7 +181,7 @@ def main():
     parser.add_argument("--result")
     parser.add_argument(
         "--keep-auto-numbering", action="store_true",
-        help="保留 convert 生成的标题自动编号（默认把被吞掉的编号写回标题文字）",
+        help="保留 convert 生成的标题和表格单元格自动编号（默认把被吞掉的编号写回文字）",
     )
     args = parser.parse_args()
 
@@ -212,7 +213,7 @@ def main():
         converted_chunks = []
         uri_paths = {}
         expected = {}
-        restored_headings = 0
+        restored_headings = restored_cells = 0
         for chunk in chunks:
             converted = unb64(cli(
                 "api", "post", f"/v7/airpage/{file_id}/blocks/convert",
@@ -221,6 +222,7 @@ def main():
             )["data"]["result"])
             if not args.keep_auto_numbering:
                 restored_headings += restore_numbered_headings(converted["blocks"], chunk)
+                restored_cells += restore_numbered_table_cells(converted["blocks"], chunk)
             converted_chunks.append(converted)
             counts = count_types(converted["blocks"])
             for kind, count in counts.items():
@@ -282,6 +284,9 @@ def main():
         numbered = list_numbered_headings(top)
         if numbered and not args.keep_auto_numbering:
             raise RuntimeError(f"标题仍带自动编号（目录会错乱）：{numbered[:5]}")
+        numbered_cells = list_numbered_table_cells(top)
+        if numbered_cells and not args.keep_auto_numbering:
+            raise RuntimeError(f"表格单元格仍是自动编号（每格都显示 1.）：{numbered_cells[:5]}")
         if patched_pictures != expected.get("picture", 0):
             raise RuntimeError(
                 f"picture binding mismatch: patched {patched_pictures}, "
@@ -311,6 +316,7 @@ def main():
             "tables": actual.get("table", 0),
             "code_blocks": actual.get("codeBlock", 0),
             "numbered_headings_restored": restored_headings,
+            "numbered_table_cells_restored": restored_cells,
         }
         if args.result:
             result_path = Path(args.result).resolve()

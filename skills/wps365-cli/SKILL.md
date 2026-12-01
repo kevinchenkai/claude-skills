@@ -62,7 +62,8 @@ $WPS user me
   注意两种回读接口字段名不同：`airpage block get`（v2）里图片附件 ID 在 `picture.attributes.id`，
   低层 `POST /v7/airpage/{id}/blocks`（v1，脚本用的）里才是 `attrs.sourceKey`，混用会数出 0 张图，见 [字段对照](references/airpage-workflows.md#v1-与-v2-回读字段对照)。
 - 标题以「数字 + 点」开头（`## 3. xx`、`### 2.1 xx`）会被 convert 变成自动编号列表标题，数字被吞掉、目录错乱，`### 1.5 倍速` 会丢掉「1.5」。
-  三个写入脚本已默认把编号写回标题文字；手写 convert 时必须自己处理，见 [编号标题](references/airpage-rich-media.md#编号标题)。
+  表格单元格 `| 1. 采集 |` 也会被变成各自独立的有序列表，整列都显示「1.」。
+  三个写入脚本已默认把编号写回标题和单元格文字；手写 convert 时必须自己处理，见 [编号标题](references/airpage-rich-media.md#编号标题)。
   同理，`file-content get --format markdown` 也**不能用来产出交付用的 .md**——它会整表丢失且 `is_partly_exported` 仍报 `false`，导出走 `scripts/airpage_export_md.py`。
 - 删除只限已确认范围；先列目标 ID，完成后复查幸存集合。不要因同名就删除。
 - 最终报告文档名、链接、保存路径和关键验收证据；部分成功必须明确列出未完成项。

@@ -411,6 +411,26 @@ python3 scripts/airpage_fix_numbered_headings.py <drive-id> <file-id> --from-mar
 
 ---
 
+## Demo 16：服务换了机器，整篇更新已发布的报告（链接不变）
+
+```text
+服务整体做了搬迁，请你整体更新这个智能文档：<链接>
+```
+
+先按新环境重新核实并写好整篇新 Markdown（含新配图），确认云端没有评论锚点、也没人改过正文后：
+
+```bash
+# 1) 整篇追加到末尾，脚本校验新块与附件闭合
+python3 scripts/airpage_insert_markdown.py <drive-id> <file-id> ./doc.md --append \
+  --allow-duplicate-heading --expect-path "router / <报告名>.otl" --apply --backup-dir DIR --result DIR/result.json
+# 2) 按块 id 确认 [1, 旧块数) 是旧正文、其后正好是 result.json 的 inserted_block_ids，再一次删除旧正文
+```
+
+细节见 [整篇重写但保留链接](airpage-existing-doc-insertion.md#整篇重写但保留链接)。2026-12-01 用它把一篇
+204 块、8 张图的技术报告整篇换成新机器上的实测版本（4 张图重画、4 张沿用）。
+
+---
+
 ## 几句话总结怎么跟它说
 
 | 你想干的 | 就这么说 |
@@ -430,6 +450,7 @@ python3 scripts/airpage_fix_numbered_headings.py <drive-id> <file-id> --from-mar
 | 添加原生参考文档 | 「把这些链接加入 <文档> 的参考文档，已有的跳过」 |
 | 给已有文档补一节 | 「在 <文档> 的 <章节> 末尾补一节：……（链接不要变）」 |
 | 修目录编号 | 「<文档> 的目录编号乱了，调整好」 |
+| 整篇更新但保留链接 | 「服务搬迁了，整体更新这个文档：<链接>」 |
 | 列团队文档库 | 「我能访问哪些团队文档库？」 |
 
 **要它先给方案**：加一句「先给我方案，确认之后再执行」。

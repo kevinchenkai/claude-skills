@@ -15,7 +15,8 @@
 """
 import base64, json, subprocess, sys, argparse
 from _airpage_common import (
-    document_title, list_numbered_headings, restore_numbered_headings, set_native_title,
+    document_title, list_numbered_headings, list_numbered_table_cells, restore_numbered_headings,
+    restore_numbered_table_cells, set_native_title,
 )
 
 def cli(*args, stdin=None):
@@ -42,7 +43,7 @@ def main():
     ap.add_argument("parent"); ap.add_argument("title"); ap.add_argument("md")
     ap.add_argument("--drive", default="6lABZaR")
     ap.add_argument("--keep-auto-numbering", action="store_true",
-                    help="保留 convert 生成的标题自动编号（默认写回编号文字）")
+                    help="保留 convert 生成的标题和表格单元格自动编号（默认写回编号文字）")
     a = ap.parse_args()
 
     name = a.title if a.title.endswith(".otl") else a.title + ".otl"  # 带点的名字必须显式补 .otl
@@ -64,10 +65,11 @@ def main():
         cli("drive", "file", "delete", a.drive, fid, "-o", "json")
         sys.exit("❌ 检测到 Markdown 图片，已删除本次空文档。请改用 scripts/airpage_publish.py。")
     blocks = converted["blocks"]
-    restored = 0
+    restored = restored_cells = 0
     if not a.keep_auto_numbering:
         try:
             restored = restore_numbered_headings(blocks, content)
+            restored_cells = restore_numbered_table_cells(blocks, content)
         except RuntimeError as exc:
             cli("drive", "file", "delete", a.drive, fid, "-o", "json")
             sys.exit(f"❌ {exc}\n已删除本次空文档；可改写标题编号，或加 --keep-auto-numbering。")
@@ -90,9 +92,14 @@ def main():
         sys.exit("❌ 表格数量对不上，请人工核对（不要盲目重插，会插出重复内容）")
     if restored:
         print(f"标题编号已写回文字：{restored} 个")
+    if restored_cells:
+        print(f"表格单元格编号已写回文字：{restored_cells} 个")
     numbered = list_numbered_headings(top)
     if numbered and not a.keep_auto_numbering:
         sys.exit(f"❌ 标题仍带自动编号（目录会错乱）：{numbered[:5]}\n文档已保留：{url}")
+    numbered_cells = list_numbered_table_cells(top)
+    if numbered_cells and not a.keep_auto_numbering:
+        sys.exit(f"❌ 表格单元格仍是自动编号（每格都显示 1.）：{numbered_cells[:5]}\n文档已保留：{url}")
     cli("drive", "file-path", "get", a.drive, fid, "-o", "json")
     try:
         title = set_native_title(fid, document_title(d["name"]), cli_call=cli)

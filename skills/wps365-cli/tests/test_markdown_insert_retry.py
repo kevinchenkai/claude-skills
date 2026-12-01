@@ -55,7 +55,7 @@ class MarkdownInsertRetryTest(unittest.TestCase):
             insert, cloud_path=lambda *_: "test.otl",
             read_top=lambda *_: ({"blocks": [{"content": copy.deepcopy(self.top)}]}, copy.deepcopy(self.top)),
             export_attachments=lambda *_: dict(self.attachments),
-            convert_chunks=lambda *_: (copy.deepcopy(self.converted), 0),
+            convert_chunks=lambda *_: (copy.deepcopy(self.converted), 0, 0),
             create_blocks=self.create_blocks,
         )
         patches.start()

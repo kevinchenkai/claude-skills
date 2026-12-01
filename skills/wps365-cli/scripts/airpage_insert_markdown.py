@@ -33,9 +33,9 @@ from pathlib import Path
 
 from _airpage_common import (
     b64, cli, cloud_path, collect_text, create_blocks, ensure_old_blocks_preserved,
-    export_attachments, list_numbered_headings, markdown_headings, markdown_inline_plain,
-    picture_source_keys, read_top, resolve_anchor, restore_numbered_headings,
-    section_append_index, unb64, upload_attachment, write_json,
+    export_attachments, list_numbered_headings, list_numbered_table_cells, markdown_headings,
+    markdown_inline_plain, picture_source_keys, read_top, resolve_anchor, restore_numbered_headings,
+    restore_numbered_table_cells, section_append_index, unb64, upload_attachment, write_json,
 )
 from airpage_publish import (  # also enforces the Pillow dependency
     Image, count_types, patch_picture_blocks, resolve_local_asset, split_markdown,
@@ -84,7 +84,7 @@ def existing_heading_clashes(top, markdown):
 
 def convert_chunks(file_id, markdown, keep_auto_numbering):
     converted = []
-    restored = 0
+    restored = restored_cells = 0
     for chunk in split_markdown(markdown):
         result = unb64(cli(
             "api", "post", f"/v7/airpage/{file_id}/blocks/convert",
@@ -93,8 +93,9 @@ def convert_chunks(file_id, markdown, keep_auto_numbering):
         )["data"]["result"])
         if not keep_auto_numbering:
             restored += restore_numbered_headings(result["blocks"], chunk)
+            restored_cells += restore_numbered_table_cells(result["blocks"], chunk)
         converted.append(result)
-    return converted, restored
+    return converted, restored, restored_cells
 
 
 def save_state(path, state):
@@ -110,13 +111,32 @@ def save_state(path, state):
             temporary.unlink(missing_ok=True)
 
 
+def _same_attr(block_type, key, expected, actual):
+    """Attribute equality, tolerating what blocks/create rewrites (measured 2026-12-01)."""
+    if key == "listAttrs" and isinstance(expected, dict) and isinstance(actual, dict):
+        # list ids are re-issued and styleFormat is filled in
+        return all(actual.get(name) == value for name, value in expected.items() if name != "id")
+    if block_type == "picture" and key in ("renderWidth", "renderHeight"):
+        # stored as an unrounded float (416 -> 416.47)
+        return (isinstance(expected, (int, float)) and isinstance(actual, (int, float))
+                and abs(expected - actual) <= 1)
+    return actual == expected
+
+
+def _same_text(expected, actual):
+    """Code blocks: convert emits NBSP runs, the stored text has plain spaces."""
+    if isinstance(expected, str) and isinstance(actual, str):
+        return expected.replace("\xa0", " ") == actual.replace("\xa0", " ")
+    return expected == actual
+
+
 def same_inserted_block(expected, actual):
     """Compare converted blocks with readback, which adds IDs and default attributes."""
     if expected.get("type") != actual.get("type"):
         return False
     attrs = expected.get("attrs") or {}
     actual_attrs = actual.get("attrs") or {}
-    if any(actual_attrs.get(key) != value for key, value in attrs.items()):
+    if not all(_same_attr(expected.get("type"), key, value, actual_attrs.get(key)) for key, value in attrs.items()):
         return False
     if {k: v for k, v in expected.items() if k not in ("id", "attrs", "content")} != {
             k: v for k, v in actual.items() if k not in ("id", "attrs", "content")}:
@@ -127,7 +147,7 @@ def same_inserted_block(expected, actual):
         return len(children) == len(actual_children) and all(
             same_inserted_block(left, right) for left, right in zip(children, actual_children)
         )
-    return children == actual_children
+    return _same_text(children, actual_children)
 
 
 def reconcile_chunk(state, live, blocks):
@@ -151,6 +171,27 @@ def reconcile_chunk(state, live, blocks):
     return inserted
 
 
+def unexpected_attachments(listed, state):
+    """Attachments listed now that belong neither to the original doc nor to this operation.
+
+    export_to_json lists only attachments bound to a picture block (measured 2026-12-01):
+    an image uploaded by this operation appears once its chunk is written, not right after
+    the upload. So the original attachments must all be listed, while this operation's
+    uploads may still be missing.
+    """
+    original = set(state["before_attachments"])
+    missing = original - set(listed)
+    if missing:
+        raise RuntimeError(f"原有附件缺失，停止写入：{sorted(missing)}")
+    return set(listed) - original - set(state["uploaded"].values())
+
+
+def check_attachment_listing(listed, state):
+    unexpected = unexpected_attachments(listed, state)
+    if unexpected:
+        raise RuntimeError(f"出现本次操作以外的附件，停止写入：{sorted(unexpected)}")
+
+
 def resume_insert(file_id, state, pending_path, assets):
     before = state["before"]
     index = state["index"]
@@ -163,17 +204,16 @@ def resume_insert(file_id, state, pending_path, assets):
         _, live = read_top(file_id)
         if live != before:
             raise RuntimeError("原有正文已变化，停止上传图片")
-        expected = set(state["before_attachments"]) | set(uploaded.values())
         attachments = export_attachments(file_id)
-        if not expected <= set(attachments):
-            raise RuntimeError("已确认附件缺失，停止写入")
-        extra = set(attachments) - expected
+        extra = unexpected_attachments(attachments, state)
         if extra:
             if (state["uploading"] != uri or len(extra) != 1
                     or attachments[next(iter(extra))] != sha1):
                 raise RuntimeError("无法确认新增附件属于本次上传，停止写入")
             uploaded[uri] = next(iter(extra))
         else:
+            # Usually an upload whose response was lost is not listed either (still unbound);
+            # it is uploaded again and the lost copy stays unreferenced.
             state["uploading"] = uri
             save_state(pending_path, state)
             uploaded[uri] = upload_attachment(file_id, path, f"{sha256[:12]}-{path.name}")
@@ -181,8 +221,7 @@ def resume_insert(file_id, state, pending_path, assets):
         save_state(pending_path, state)
 
     attachment_ids = set(state["before_attachments"]) | set(uploaded.values())
-    if set(export_attachments(file_id)) != attachment_ids:
-        raise RuntimeError("附件集合与续跑记录不符，停止写入")
+    check_attachment_listing(set(export_attachments(file_id)), state)
     chunks = state["converted"]
     for chunk_number in range(state["next_chunk"], len(chunks)):
         chunk = chunks[chunk_number]
@@ -222,7 +261,7 @@ def main():
     parser.add_argument("--allow-duplicate-heading", action="store_true",
                         help="新内容的标题已存在于文档时仍然插入（默认拒绝，防止重复执行）")
     parser.add_argument("--keep-auto-numbering", action="store_true",
-                        help="保留 convert 生成的标题自动编号（默认写回编号文字）")
+                        help="保留 convert 生成的标题和表格单元格自动编号（默认写回编号文字）")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--backup-dir")
     parser.add_argument("--result")
@@ -257,9 +296,10 @@ def run(args, mode, anchor, target_dir):
     pending_path = target_dir / "pending.json"
     state = json.loads(pending_path.read_text(encoding="utf-8")) if pending_path.exists() else None
     if state is None:
-        converted, restored = convert_chunks(args.file_id, markdown, args.keep_auto_numbering)
+        converted, restored, restored_cells = convert_chunks(args.file_id, markdown, args.keep_auto_numbering)
     else:
         converted, restored = state["converted"], state["restored"]
+        restored_cells = state.get("restored_cells", 0)
     uri_paths = {}
     for result in converted:
         for refs in result.get("attachments", {}).values():
@@ -317,6 +357,7 @@ def run(args, mode, anchor, target_dir):
         "new_top_blocks": len(new_blocks),
         "chunks": len(converted),
         "numbered_headings_restored": restored,
+        "numbered_table_cells_restored": restored_cells,
         "new_types": {k: expected.get(k, 0) for k in ("heading", "paragraph", "table", "picture", "codeBlock")},
         "images": {uri: str(p) for uri, p in uri_paths.items()},
     }
@@ -331,6 +372,7 @@ def run(args, mode, anchor, target_dir):
     if state is None:
         state = {"operation": operation, "index": index, "before": before,
                  "before_attachments": before_attachments, "converted": converted, "restored": restored,
+                 "restored_cells": restored_cells,
                  "uploaded": {}, "uploading": None, "written": [], "next_chunk": 0, "creating": False}
         save_state(pending_path, state)
     try:
@@ -354,6 +396,9 @@ def run(args, mode, anchor, target_dir):
     numbered = list_numbered_headings(inserted)
     if numbered and not args.keep_auto_numbering:
         raise SystemExit(f"插入的标题仍带自动编号：{numbered[:5]}")
+    numbered_cells = list_numbered_table_cells(inserted)
+    if numbered_cells and not args.keep_auto_numbering:
+        raise SystemExit(f"插入的表格单元格仍是自动编号（每格都显示 1.）：{numbered_cells[:5]}")
 
     offset = index + len(inserted)
     result = {
@@ -362,6 +407,7 @@ def run(args, mode, anchor, target_dir):
         "insert_index": index, "top_blocks_before": len(before), "top_blocks_after": len(after),
         "inserted_types": {k: actual.get(k, 0) for k in ("heading", "paragraph", "table", "picture", "codeBlock")},
         "numbered_headings_restored": restored,
+        "numbered_table_cells_restored": restored_cells,
         "uploaded": state["uploaded"],
         "inserted_block_ids": [block["id"] for block in inserted],
         "first_inserted": collect_text(inserted[0])[:80] if inserted else None,

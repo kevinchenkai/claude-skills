@@ -344,8 +344,8 @@ def stripped_number_prefix(source_text, converted_text):
     return prefix if prefix.strip() and _NUMERIC_PREFIX_RE.match(prefix) else None
 
 
-def plain_heading(block, prefix):
-    """Copy of a list-numbered heading with the number written back as text."""
+def _without_list_numbering(block, prefix):
+    """Copy of a list-numbered block (any type) with the number written back as text."""
     attrs = {key: value for key, value in (block.get("attrs") or {}).items()
              if key not in ("listAttrs", "contentIndent")}
     content = [dict(item) for item in (block.get("content") or [])]
@@ -356,7 +356,14 @@ def plain_heading(block, prefix):
     else:
         content.insert(0, {"type": "text", "content": prefix.rstrip() if not content else prefix})
     restored = {key: value for key, value in block.items() if key not in ("attrs", "content", "id")}
-    restored.update({"type": "heading", "attrs": attrs, "content": content})
+    restored.update({"attrs": attrs, "content": content})
+    return restored
+
+
+def plain_heading(block, prefix):
+    """Copy of a list-numbered heading with the number written back as text."""
+    restored = _without_list_numbering(block, prefix)
+    restored["type"] = "heading"
     return restored
 
 
@@ -389,6 +396,97 @@ def restore_numbered_headings(blocks, markdown):
             raise RuntimeError(f"无法确认被吞掉的编号：源 {source_text!r} → 转换后 {collect_text(block)!r}")
         blocks[index] = plain_heading(block, prefix)
         restored += 1
+    return restored
+
+
+_TABLE_DELIMITER_RE = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
+
+
+def _markdown_table_cells(line):
+    """Split one pipe-table row the way convert does: on every unescaped '|'."""
+    row = line.strip()
+    if row.startswith("|"):
+        row = row[1:]
+    if row.endswith("|") and not row.endswith("\\|"):
+        row = row[:-1]
+    return [cell.strip().replace("\\|", "|") for cell in re.split(r"(?<!\\)\|", row)]
+
+
+def markdown_tables(markdown):
+    """Pipe tables outside fences: one list of rows per table, header first, delimiter row dropped."""
+    lines = list(markdown_lines_outside_fences(markdown.splitlines()))
+    tables = []
+    position = 0
+    while position < len(lines):
+        index, line = lines[position]
+        following = lines[position + 1] if position + 1 < len(lines) else None
+        if ("|" in line and following and following[0] == index + 1
+                and "|" in following[1] and _TABLE_DELIMITER_RE.match(following[1])):
+            rows = [_markdown_table_cells(line)]
+            position += 2
+            previous = following[0]
+            while position < len(lines):
+                index, line = lines[position]
+                if index != previous + 1 or "|" not in line or not line.strip():
+                    break
+                rows.append(_markdown_table_cells(line))
+                previous = index
+                position += 1
+            tables.append(rows)
+            continue
+        position += 1
+    return tables
+
+
+def is_list_numbered_paragraph(block):
+    return block.get("type") == "paragraph" and ((block.get("attrs") or {}).get("listAttrs") or {}).get("type") == 2
+
+
+def list_numbered_table_cells(top):
+    """Table cell paragraphs that convert turned into one-item ordered lists (every cell shows '1.')."""
+    found = []
+    for index, block in enumerate(top):
+        if block.get("type") == "table":
+            found.extend((index, collect_text(item)) for item in walk(block) if is_list_numbered_paragraph(item))
+    return found
+
+
+def restore_numbered_table_cells(blocks, markdown):
+    """Undo convert's ordered-list conversion of table cells like '| 1. 采集 |', in place, before create.
+
+    convert strips the number and gives every such cell its own list, so each one renders as
+    "1.". Tables are paired with the source pipe tables by order and cells by position; the
+    literal prefix is recovered from the source cell. Raises RuntimeError instead of guessing.
+    Returns the number of restored cells.
+    """
+    tables = [block for block in blocks if block.get("type") == "table"]
+    if not any(is_list_numbered_paragraph(item) for table in tables for item in walk(table)):
+        return 0
+    sources = markdown_tables(markdown)
+    if len(tables) != len(sources):
+        raise RuntimeError(f"表格数对不上，无法安全恢复单元格编号：convert {len(tables)} 个，源 Markdown {len(sources)} 个")
+    restored = 0
+    for table, source_rows in zip(tables, sources):
+        if not any(is_list_numbered_paragraph(item) for item in walk(table)):
+            continue
+        rows = [row for row in table.get("content") or [] if row.get("type") == "tableRow"]
+        if len(rows) != len(source_rows):
+            raise RuntimeError(f"表格行数对不上：convert {len(rows)} 行，源 Markdown {len(source_rows)} 行")
+        for row, source_cells in zip(rows, source_rows):
+            cells = [cell for cell in row.get("content") or [] if cell.get("type") == "tableCell"]
+            for column, cell in enumerate(cells):
+                paragraphs = cell.get("content") or []
+                for position, paragraph in enumerate(paragraphs):
+                    if not is_list_numbered_paragraph(paragraph):
+                        continue
+                    text = collect_text(paragraph)
+                    if column >= len(source_cells) or len(paragraphs) != 1:
+                        raise RuntimeError(f"无法定位单元格的源文字：{text!r}")
+                    prefix = stripped_number_prefix(source_cells[column], text)
+                    if prefix is None:
+                        raise RuntimeError(f"无法确认单元格被吞掉的编号：源 {source_cells[column]!r} → 转换后 {text!r}")
+                    paragraphs[position] = _without_list_numbering(paragraph, prefix)
+                    restored += 1
     return restored
 
 
