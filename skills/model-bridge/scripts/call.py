@@ -19,9 +19,11 @@ import time
 from datetime import datetime, timezone
 
 PROVIDERS = ("claude", "codex", "cursor", "grok", "agy")
-DEFAULT_MODELS = {"claude": "claude-sonnet-5-5", "codex": "gpt-6.1-sol", "cursor": "grok-4.7-low", "grok": "grok-4.7",
+DEFAULT_MODELS = {"claude": "claude-sonnet-5-5", "codex": "gpt-6-luna", "cursor": "grok-4.7-low", "grok": "grok-4.7",
                   "agy": "gemini-4-hydrogen-medium"}
 DEFAULT_EFFORT = {"claude": "medium", "codex": "medium", "cursor": None, "grok": "high", "agy": None}
+CODEX_IMAGE_MODEL = "gpt-6.1-sol"  # 出图不跟随文本默认值
+MODEL_EFFORT = {("codex", "gpt-6-luna"): "high"}  # 12-04 实测：medium 在短题上不推理，48 题 36 分，high 42 分
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 AGY_EFFORTS = ("low", "medium", "high")
 AGY_MODEL_SUFFIX = re.compile(r"-(low|medium|high)$")
@@ -764,8 +766,8 @@ def run(args):
         raise CallError("agy 无头模式不是只读（会真的写文件、执行命令），不允许把它指向真实项目目录；"
                         "它只在本次结果目录下的独立 work/ 中运行。")
     cli = resolve_cli(args.provider, args.cli)
-    model = args.model or DEFAULT_MODELS[args.provider]
-    effort = args.effort or DEFAULT_EFFORT[args.provider]
+    model = args.model or (CODEX_IMAGE_MODEL if args.provider == "codex" and args.task == "image" else DEFAULT_MODELS[args.provider])
+    effort = args.effort or MODEL_EFFORT.get((args.provider, model), DEFAULT_EFFORT[args.provider])
     if model.startswith("-") or not model.strip():
         raise CallError("模型标识无效。")
     # This account encodes Cursor effort in the model id. Never invent [effort=…].

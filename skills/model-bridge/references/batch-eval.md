@@ -43,7 +43,7 @@ python3 "$BRIDGE" batch --items items.jsonl --template template.txt \
 ## 2. 先确认精确模型 ID（用户口头说的名字常和 CLI 里的 ID 不同）
 | 目标 | 怎么查 | 备注 |
 |---|---|---|
-| cursor | `cursor-agent --list-models` | effort 在 ID 里。例：口头"cursor-grok-4.7-high" = `grok-4.7-high`；`gpt-5.6-luna-medium`、`cursor-grok-4.5-high` 等都在列表里 |
+| cursor | `cursor-agent --list-models` | effort 在 ID 里。例：口头"cursor-grok-4.7-high" = `grok-4.7-high`；`gpt-6-luna-medium`、`cursor-grok-4.5-high` 等都在列表里 |
 | codex | `~/.codex/models_cache.json` 里的 `slug` | 例：`gpt-6-luna`、`gpt-6-sol`、`gpt-6.1-sol`、`gpt-5.6-luna`；effort 用 `--effort` |
 | claude | 模型 ID 如 `claude-haiku-5-5`、`claude-sonnet-5-5` | effort 只接受 `low/medium/high/xhigh/max` |
 | grok | `grok models` | `grok-4.7` + `--effort high` |
@@ -74,13 +74,14 @@ Haiku 5.5 对 gpt-6-luna（2026-10-08/09 评测与标注实验，low 档，每�
 按 1 小时缓存写入价（输入价的 2 倍）计费，且输出更长。用 `--item-schema` 和 `label` 任务能挡住键名、取值偏差，并减少多余输出。
 单次调用的 `result.json` 有 `cost_estimate`（价目表里有的模型），batch 报告汇总为 `cost_estimate_usd_this_run`。
 
-单题问答的准确率、速度、格式（2026-10-16，DeepSeek 一行是 11-03 补测）：
+单题问答的准确率、速度、格式（2026-10-16，标了日期的行是后来补测）：
 - 题集：48 道公开题，数学 18、中文逻辑推理 8、蕴含 6、新闻分类 6、NER 4、函数级代码 6。
 - 调用方式：每题一次调用，题目原文直接发送，每配置单次采样；cursor-agent 2026.10.16。
 - 原始数据与逐题结果在 chenkai_airepo 的 `Cursor/cursor-model-bench-refresh-20261016-claude.md`。
 
 | 通道 · 模型 | 答对（严格 / 只看内容） | 短答格式合规 | 耗时 均值 / 中位 | 输出 token | 单次成本 |
 |---|---|---|---|---|---|
+| cursor `gpt-6-luna-medium`（12-04） | **44** / 44 | 24/24 | 13.0 / 12.4 s | 242 | 未校准（每次约 1.4 万 token，Other 池） |
 | agy `gemini-4-hydrogen-medium`（11-16） | **43** / 43 | 24/24 | 14.3 / 13.1 s | 906 | 订阅额度 |
 | agy `gemini-3.8-flash-medium` | **43** / 43 | 24/24 | 16.3 / 14.5 s | 1099 | 订阅额度 |
 | cursor `deepseek-v41-flash-1017-high`（11-03） | 42 / 42 | 24/24 | 12.6 / 12.0 s | 403 | ≈0.001% Other 池（按平台平均单价估） |
@@ -91,19 +92,26 @@ Haiku 5.5 对 gpt-6-luna（2026-10-08/09 评测与标注实验，low 档，每�
 | cursor `glm-5p3-flash-high` | 35 / 40 | **19/24** | 10.4 / 9.8 s | 312 | ≈0.004% Other 池 |
 | cursor `claude-haiku-5-5-thinking-medium` | 39 / 39 | 22/24 | 11.7 / 11.1 s | 485 | ≈0.004% Other 池 |
 | claude `claude-haiku-5-5` medium | 38 / 38 | 23/24 | **9.5 / 9.5 s** | 328 | $0.0009（CLI 自报） |
+| codex `gpt-6-luna` high（12-04，现默认） | 42 / 42 | 24/24 | 19.2 / 17.9 s | 205 | ≈$0.0012（按官方价估） |
+| codex `gpt-6-luna` medium（12-04 重跑） | 36 / 36 | 24/24 | 16.9 / 16.4 s | 77 | ≈$0.0010（按官方价估） |
 | codex `gpt-6-luna` medium | 38 / 38 | 24/24 | 17.4 / 17.4 s | 78 | ≈$0.0008（按官方价估） |
 | grok `grok-4.7` low | 41 / 42 | 23/24 | 16.9 / 12.3 s | 841 | $0.0130（CLI 自报） |
 | grok `grok-4.7` medium | 37 / 39 | 20/24 | 22.6 / 16.8 s | 1278 | $0.0139 |
 | grok `grok-4.7` high | 39 / 41 | 19/24 | 33.5 / 19.6 s | 1939 | $0.0150 |
 
-- **分档**：第一档是 agy 的 Gemini 和 grok-4.7（42–43）；luna、Haiku、GLM 在 38–40，相差几题，同配置隔天也会翻 0–4 题，所以档内名次不可靠。
+- **分档**：第一档是 GPT-6 Luna（Cursor medium、codex high）、agy 的 Gemini、Cursor 的 DeepSeek 和 grok-4.7（42–44）；Cursor 的 5.6 luna、codex 的 luna medium、Haiku、GLM 在 35–40，相差几题，同配置隔天也会翻 0–4 题，所以档内名次不可靠。
 - **grok 档位**：加档位没有收益，low 最快、最便宜。
 - **GLM 的格式**：GLM 常在"只输出字母/标签"的题里附带解释，用于标注要加 `--schema` 或 `--item-schema`。
-- **通道差异**：同一个 Haiku 5.5 经 Cursor 与 Claude CLI 分不出差别（39 对 38），CLI 更快。Cursor 没有 `gpt-6-luna`。
+- **通道差异**：同一个 Haiku 5.5 经 Cursor 与 Claude CLI 分不出差别（39 对 38），CLI 更快。GPT-6 Luna 两个通道差别明显，见下条。
+- **GPT-6 Luna：同是 medium，Cursor 44、codex 36**（12-04 同日同题，只有 Cursor 对 8 题、只有 codex 对 0 题，p=0.008）；Cursor 也更快（中位 12.4 对 16.4 秒）。
+  - codex 的 medium 在 48 题里推理 token 全是 0，直接作答；Cursor 的 medium 输出更长（平均 242 对 77 token，可见答案长度相近），说明先推理过。两边的 medium 不是同样的推理量。
+  - **codex 改用 high 后是 42**：48 题里 41 题有推理，比 medium 多对 8 题、少对 2 题（p=0.11，方向一致但未达显著），中位耗时 16.4 → 17.9 秒。与 Cursor medium 只差 2 题（p=0.50），分不出高下。
+  - 因此 2026-12-04 起 codex 默认是 `gpt-6-luna` / `high`（出图仍是 `gpt-6.1-sol` / `medium`）。批量里写 `codex:gpt-6-luna` 不带档位也是 high；要省时间就明写 `low`/`medium`。
+  - 旧的 `gpt-5.6-luna-medium`（40）对新的 `gpt-6-luna-medium`（44）：新版多对 6 题、少对 2 题，p=0.29，分不出高下。
 - **grok 两个通道**：同一 grok-4.7，grok CLI 更快（中位 12–20 s，Cursor 19–24 s）。但 CLI 外壳常在答案前加一句"我先确认本地可用的工具……"（三档合计 10/72 道短答题），严格判分因此低 1–5 题。
   - 表中"只看内容"一栏是去掉这句后重评的结果（42/39/41），与 Cursor 的 42 基本持平。
   - 经 grok CLI 拿固定格式输出时，要在解析端剥掉开头说明，`--schema` 本地解析能做到。
-- **Cursor 只调这些模型**：`grok-4.7-*`、`gpt-5.6-luna-*`、Haiku 5.5、`glm-5p3-flash-high`、`deepseek-v41-flash-1017-high`（2026-11-03 起）。Haiku 也可走 claude，luna 走 codex（`gpt-6-luna`）。
+- **Cursor 只调这些模型**：`grok-4.7-*`、`gpt-6-luna-*`（2026-12-04 起，替换 `gpt-5.6-luna-*`）、Haiku 5.5、`glm-5p3-flash-high`、`deepseek-v41-flash-1017-high`（2026-11-03 起）。Haiku 也可走 claude，luna 也可走 codex（`gpt-6-luna`，档位用 `--effort`）。
 - **`glm-5p3-flash-high` 的调用方式**：Cursor 的模型列表不显示它，但可以直接按这个 ID 调用；偶发报 "Cannot use this model"，重试即可。
 - **`deepseek-v41-flash-1017-high`**：48 题严格 42，与 Cursor 的 grok-4.7 同分，短答格式全部合规，中位 12 秒，比 Cursor 的 grok-4.7-low（18.8 秒）快。
   - 这一行比其他行晚 18 天、只采样一次，同配置隔天也会翻 0–4 题，所以只能说它进了第一档，不能说它比谁好。

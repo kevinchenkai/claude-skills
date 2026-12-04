@@ -229,8 +229,21 @@ class CallTests(unittest.TestCase):
         return subprocess.run(command + list(extra), capture_output=True, text=True, env=env,
                               input="来自 stdin 的请求" if prompt is None else None, timeout=12)
 
+    def test_codex_default_model_and_effort(self):
+        cases = [((), "gpt-6-luna", "high"),
+                 (("--effort", "low"), "gpt-6-luna", "low"),
+                 (("--model", "gpt-6-luna"), "gpt-6-luna", "high"),
+                 (("--model", "gpt-6.1-sol"), "gpt-6.1-sol", "medium"),
+                 (("--task", "image"), "gpt-6.1-sol", "medium")]
+        for extra, model, effort in cases:
+            with self.subTest(extra=extra):
+                p = self.invoke("codex", extra=extra + ("--dry-run",))
+                self.assertEqual(p.returncode, 0, p.stderr)
+                plan = json.loads(p.stdout)
+                self.assertEqual((plan["requested_model"], plan["effort"]), (model, effort))
+
     def test_four_providers_normalize_result_and_preserve_auth(self):
-        expected_models = {"codex":"gpt-6.1-sol", "claude":"claude-sonnet-5-5", "grok":"grok-4.7", "cursor":"grok-4.7-low"}
+        expected_models = {"codex":"gpt-6-luna", "claude":"claude-sonnet-5-5", "grok":"grok-4.7", "cursor":"grok-4.7-low"}
         for provider in expected_models:
             with self.subTest(provider=provider):
                 self.output = self.root / provider
