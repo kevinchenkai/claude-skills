@@ -38,7 +38,7 @@ Antigravity 目前只当目标。
 python3 "$SKILL_DIR/scripts/call.py" doctor
 
 python3 "$SKILL_DIR/scripts/call.py" run codex \
-  --task plan-review --model gpt-6.1-sol --effort medium \
+  --task plan-review --model gpt-6.2-sol --effort medium \
   --prompt-file /absolute/path/request.txt --context /absolute/path/plan.md
 
 python3 "$SKILL_DIR/scripts/call.py" run grok \
@@ -72,14 +72,14 @@ Cursor 使用 `--trust` 确认工作目录可信；不自动启用 `--force` / `
 
 | 目标 | 未指定时的模型 / effort | 实际调用 |
 | --- | --- | --- |
-| codex | `gpt-6-luna` / `high`；出图 `gpt-6.1-sol` / `medium` | `codex exec` |
+| codex | `gpt-6-luna` / `high`；出图 `gpt-6.2-sol` / `medium` | `codex exec` |
 | claude | `claude-sonnet-5-5` / `medium` | `claude -p` |
 | grok | `grok-4.7` / `high` | `grok --prompt-file` |
 | cursor | `grok-4.7-low` / 编码在模型 ID 里 | `cursor-agent -p --mode ask` |
 | agy | `gemini-4-hydrogen-medium` / 编码在模型 ID 里 | `agy --output-format stream-json`（stdin 传提示词） |
 
 这些是可覆盖的本技能默认值，不是“最新模型”声明。Claude 也可传 `sonnet` 动态别名。Cursor 默认 `grok-4.7-low`，不用 `auto`，因为 `auto` 会由 Cursor 自选模型。按 10-16 实测，low 档与 medium、high 同分，但最快、最省。
-Codex 默认 `gpt-6-luna` / `high`（2026-12-04 起，此前是 `gpt-6.1-sol` / `medium`）：luna 的 medium 在短题上基本不推理，48 题 36 分，high 42 分。显式指定其他 Codex 模型而不给 `--effort` 时仍是 `medium`；需要更强的独立意见时传 `--model gpt-6.1-sol`。
+Codex 默认 `gpt-6-luna` / `high`（2026-12-04 起，此前是 `gpt-6.1-sol` / `medium`）：luna 的 medium 在短题上基本不推理，48 题 36 分，high 42 分。显式指定其他 Codex 模型而不给 `--effort` 时仍是 `medium`；需要更强的独立意见时传 `--model gpt-6.2-sol`。
 Cursor 的 effort 编码在模型 ID 里（如 `grok-4.7-high`、`deepseek-v41-flash-1017-high`，见 `cursor-agent --list-models`）。
 不要对 Cursor 传 `--effort`：脚本不再拼接 `[effort=…]`；若传入且 `--model` 不含 `[`，
 调用前报错。`auto` 不接受 effort。含 `[` 的模型字符串原样透传，由 Cursor 判断是否有效。
@@ -142,7 +142,7 @@ agy 的会话数据（`brain/`、`conversations/`）不会被脚本清理，会�
 
 ```bash
 python3 "$SKILL_DIR/scripts/call.py" run codex \
-  --task image --model gpt-6.1-sol --effort medium \
+  --task image --model gpt-6.2-sol --effort medium \
   --prompt '生成一张用于网站的写实橘猫照片，窗边自然光，方形构图，无文字。'
 ```
 

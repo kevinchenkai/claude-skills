@@ -233,8 +233,8 @@ class CallTests(unittest.TestCase):
         cases = [((), "gpt-6-luna", "high"),
                  (("--effort", "low"), "gpt-6-luna", "low"),
                  (("--model", "gpt-6-luna"), "gpt-6-luna", "high"),
-                 (("--model", "gpt-6.1-sol"), "gpt-6.1-sol", "medium"),
-                 (("--task", "image"), "gpt-6.1-sol", "medium")]
+                 (("--model", "gpt-6.2-sol"), "gpt-6.2-sol", "medium"),
+                 (("--task", "image"), "gpt-6.2-sol", "medium")]
         for extra, model, effort in cases:
             with self.subTest(extra=extra):
                 p = self.invoke("codex", extra=extra + ("--dry-run",))

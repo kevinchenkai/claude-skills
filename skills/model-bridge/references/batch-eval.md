@@ -44,7 +44,7 @@ python3 "$BRIDGE" batch --items items.jsonl --template template.txt \
 | 目标 | 怎么查 | 备注 |
 |---|---|---|
 | cursor | `cursor-agent --list-models` | effort 在 ID 里。例：口头"cursor-grok-4.7-high" = `grok-4.7-high`；`gpt-6-luna-medium`、`cursor-grok-4.5-high` 等都在列表里 |
-| codex | `~/.codex/models_cache.json` 里的 `slug` | 例：`gpt-6-luna`、`gpt-6-sol`、`gpt-6.1-sol`、`gpt-5.6-luna`；effort 用 `--effort` |
+| codex | `~/.codex/models_cache.json` 里的 `slug` | 例：`gpt-6-luna`、`gpt-6-sol`、`gpt-6.2-sol`、`gpt-5.6-luna`；effort 用 `--effort` |
 | claude | 模型 ID 如 `claude-haiku-5-5`、`claude-sonnet-5-5` | effort 只接受 `low/medium/high/xhigh/max` |
 | grok | `grok models` | `grok-4.7` + `--effort high` |
 | agy | `agy models` | `gemini-4-hydrogen-medium` 等，档位写在 ID 里（Hydrogen 另有 xhigh） |
@@ -106,7 +106,7 @@ Haiku 5.5 对 gpt-6-luna（2026-10-08/09 评测与标注实验，low 档，每�
 - **GPT-6 Luna：同是 medium，Cursor 44、codex 36**（12-04 同日同题，只有 Cursor 对 8 题、只有 codex 对 0 题，p=0.008）；Cursor 也更快（中位 12.4 对 16.4 秒）。
   - codex 的 medium 在 48 题里推理 token 全是 0，直接作答；Cursor 的 medium 输出更长（平均 242 对 77 token，可见答案长度相近），说明先推理过。两边的 medium 不是同样的推理量。
   - **codex 改用 high 后是 42**：48 题里 41 题有推理，比 medium 多对 8 题、少对 2 题（p=0.11，方向一致但未达显著），中位耗时 16.4 → 17.9 秒。与 Cursor medium 只差 2 题（p=0.50），分不出高下。
-  - 因此 2026-12-04 起 codex 默认是 `gpt-6-luna` / `high`（出图仍是 `gpt-6.1-sol` / `medium`）。批量里写 `codex:gpt-6-luna` 不带档位也是 high；要省时间就明写 `low`/`medium`。
+  - 因此 2026-12-04 起 codex 默认是 `gpt-6-luna` / `high`（出图是 `gpt-6.2-sol` / `medium`）。批量里写 `codex:gpt-6-luna` 不带档位也是 high；要省时间就明写 `low`/`medium`。
   - 旧的 `gpt-5.6-luna-medium`（40）对新的 `gpt-6-luna-medium`（44）：新版多对 6 题、少对 2 题，p=0.29，分不出高下。
 - **grok 两个通道**：同一 grok-4.7，grok CLI 更快（中位 12–20 s，Cursor 19–24 s）。但 CLI 外壳常在答案前加一句"我先确认本地可用的工具……"（三档合计 10/72 道短答题），严格判分因此低 1–5 题。
   - 表中"只看内容"一栏是去掉这句后重评的结果（42/39/41），与 Cursor 的 42 基本持平。

@@ -22,7 +22,7 @@ PROVIDERS = ("claude", "codex", "cursor", "grok", "agy")
 DEFAULT_MODELS = {"claude": "claude-sonnet-5-5", "codex": "gpt-6-luna", "cursor": "grok-4.7-low", "grok": "grok-4.7",
                   "agy": "gemini-4-hydrogen-medium"}
 DEFAULT_EFFORT = {"claude": "medium", "codex": "medium", "cursor": None, "grok": "high", "agy": None}
-CODEX_IMAGE_MODEL = "gpt-6.1-sol"  # 出图不跟随文本默认值
+CODEX_IMAGE_MODEL = "gpt-6.2-sol"  # 出图不跟随文本默认值
 MODEL_EFFORT = {("codex", "gpt-6-luna"): "high"}  # 12-04 实测：medium 在短题上不推理，48 题 36 分，high 42 分
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 AGY_EFFORTS = ("low", "medium", "high")

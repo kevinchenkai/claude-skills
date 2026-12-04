@@ -37,7 +37,7 @@ Cursor 优先 `cursor-agent`，只在 help 身份验证通过后接受 `agent`�
 
 ```bash
 python3 "$BRIDGE" run codex --task plan-review \
-  --model gpt-6.1-sol --effort medium \
+  --model gpt-6.2-sol --effort medium \
   --prompt-file /absolute/path/request.txt --context /absolute/path/plan.md
 
 python3 "$BRIDGE" run grok --task result-eval \
@@ -52,7 +52,7 @@ python3 "$BRIDGE" run grok --task result-eval \
 自然语言入口：
 
 ```text
-用 model-bridge，请 Codex（gpt-6.1-sol / medium）和
+用 model-bridge，请 Codex（gpt-6.2-sol / medium）和
 Grok（grok-4.7 / high）分别评审刚才的方案，汇总问题和分歧。
 ```
 
@@ -60,7 +60,7 @@ Grok（grok-4.7 / high）分别评审刚才的方案，汇总问题和分歧。
 
 ```bash
 python3 "$BRIDGE" run codex --task image \
-  --model gpt-6.1-sol --effort medium --timeout 600 \
+  --model gpt-6.2-sol --effort medium --timeout 600 \
   --prompt '生成一张网站素材：橘猫坐在窗边，柔和自然光，写实摄影，方形构图，无文字。'
 ```
 
@@ -68,7 +68,7 @@ python3 "$BRIDGE" run codex --task image \
 
 ```bash
 python3 "$BRIDGE" run codex --task image \
-  --model gpt-6.1-sol --effort medium \
+  --model gpt-6.2-sol --effort medium \
   --image /absolute/path/reference.png \
   --prompt '保留主体与构图，将背景改为浅蓝色。只生成一张。'
 ```
@@ -255,7 +255,7 @@ python3 "$BRIDGE" run claude --claude-auth login \
 | agy | Antigravity 订阅登录（Google 账号，需账号地区获准使用） | 钥匙串里的会话；未登录时脚本只报错，需你在终端 `agy` 授权；额度怎么计未查清，无头 `/usage` 无输出，须在交互界面查看 |
 | Grok | grok.com 登录或 XAI API Key 等目标 CLI 支持的认证 | Build 余额/额度由当前账号控制；额度用尽不自动换成 API Key |
 
-Codex 内置图片生成计入一般 Codex 使用额度；指定的 `gpt-6.1-sol / medium`
+Codex 内置图片生成计入一般 Codex 使用额度；指定的 `gpt-6.2-sol / medium`
 控制编排模型，并非底层图片模型。使用 Image API 才走独立 API 计费，
 本技能没有此 fallback。CLI `usage`、`total_cost_usd` 等字段只按原值保留（CLI 不认识模型时改名为 `total_cost_usd_unreliable`），不能当实扣账单。
 `cost_estimate` 用脚本内 `PRICES` 表（2026-10-09 核对官方价格页，只收核对过的模型）按 token 数估算：
@@ -302,7 +302,7 @@ python3 "$BRIDGE" prune --older-than 14 --apply  # 真删
 python3 -m unittest discover -s skills/model-bridge/tests -v
 python3 skills/model-bridge/scripts/call.py doctor
 python3 skills/model-bridge/scripts/call.py run codex \
-  --model gpt-6.1-sol --effort medium --prompt '解释梯度下降。' --dry-run
+  --model gpt-6.2-sol --effort medium --prompt '解释梯度下降。' --dry-run
 ```
 
 离线测试以假 CLI 验证实际进程边界：各家参数与输出、材料不被 shell 展开、

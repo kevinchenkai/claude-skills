@@ -158,10 +158,10 @@ for D in claude cursor codex grok; do stat -f '%i' ~/.$D/skills/wps365-cli/SKILL
 | AI | 通过什么调用 | 默认模型 | 文本评审 | 出图 | 认证 | 实跑验证 |
 | --- | --- | --- | --- | --- | --- | --- |
 | **Claude**（Claude Code） | `claude -p` | `claude-sonnet-5-5` / medium | ✅ 关闭全部工具，只审你给的材料 | — | claude.ai 订阅登录 | ✅ |
-| **Codex**（OpenAI） | `codex exec` | `gpt-6.1-sol` / medium | ✅ 只读沙箱 | ✅ 内置 imagegen，支持参考图编辑，校验来源 | ChatGPT 登录 | ✅ |
-| **Cursor Agent** | `cursor-agent -p --mode ask` | `auto`（可选 `grok-4.7-high` 等） | ✅ 只读 ask 模式 | — | Cursor 账号 | ✅ |
+| **Codex**（OpenAI） | `codex exec` | `gpt-6-luna` / high；出图 `gpt-6.2-sol` / medium | ✅ 只读沙箱 | ✅ 内置 imagegen，支持参考图编辑，校验来源 | ChatGPT 登录 | ✅ |
+| **Cursor Agent** | `cursor-agent -p --mode ask` | `grok-4.7-low`（可选 `grok-4.7-high` 等） | ✅ 只读 ask 模式 | — | Cursor 账号 | ✅ |
 | **Grok CLI**（xAI） | `grok --prompt-file` | `grok-4.7` / high | ✅ plan 模式 | — | grok.com 登录 | ⚠️ 额度用尽，仅离线测试 |
-| **Antigravity**（`agy`，Gemini） | `agy --output-format stream-json` | `gemini-3.8-flash-medium` | ✅ **但无头模式不是只读**，见下 | ✅ image-generator 子代理，支持参考图编辑，校验来源 | Google 订阅登录 | ✅ |
+| **Antigravity**（`agy`，Gemini） | `agy --output-format stream-json` | `gemini-4-hydrogen-medium` | ✅ **但无头模式不是只读**，见下 | ✅ image-generator 子代理，支持参考图编辑，校验来源 | Google 订阅登录 | ✅ |
 
 - **调用方 / 目标**：Claude Code、Codex、Cursor、Grok CLI 四端共用这份目录，都可以当调用方；
   五个 AI 都可以当**被调用的目标**。Antigravity 目前只当目标，没有给它配调用方软链。
@@ -175,7 +175,7 @@ for D in claude cursor codex grok; do stat -f '%i' ~/.$D/skills/wps365-cli/SKILL
 在任一端直接说：
 
 ```text
-用 model-bridge，请 Codex（gpt-6.1-sol / medium）评审这份方案，
+用 model-bridge，请 Codex（gpt-6.2-sol / medium）评审这份方案，
 再请 Cursor 上的 grok-4.7-high 评审同一份，汇总问题和分歧。
 ```
 
@@ -197,7 +197,7 @@ for D in claude cursor codex grok; do stat -f '%i' ~/.$D/skills/wps365-cli/SKILL
 ```bash
 BRIDGE=~/Work/claude-skills/skills/model-bridge/scripts/call.py
 python3 "$BRIDGE" doctor      # 看各家 CLI 在不在、版本多少；不请求模型
-python3 "$BRIDGE" run codex --task plan-review --model gpt-6.1-sol --effort medium \
+python3 "$BRIDGE" run codex --task plan-review --model gpt-6.2-sol --effort medium \
   --prompt-file request.txt --context plan.md
 ```
 
