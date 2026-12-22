@@ -1,0 +1,29 @@
+README.md
+  s_f6b0bfd74efdb3::t_ba466653470029 164,192
+skills/model-bridge/SKILL.md
+  s_f6b0bfd74efdb3::t_756130e6cb8d08 79,101-110,114
+skills/model-bridge/references/batch-eval.md
+  s_f6b0bfd74efdb3::t_3e611888aaabb0 50,85,120-123,126
+skills/model-bridge/references/usage.md
+  s_f6b0bfd74efdb3::t_d379ad9dd632d1 152
+skills/model-bridge/scripts/call.py
+  s_f6b0bfd74efdb3::t_92fd10ad51755d 23,781
+skills/model-bridge/tests/test_call.py
+  s_f6b0bfd74efdb3::t_ca4f093b03e50b 757,770,774,780-781
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.2",
+  "base_commit_sha": "876d468478b33893a20b7dcb279a3bda6cfdc783",
+  "prompts": {},
+  "sessions": {
+    "s_f6b0bfd74efdb3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8f035ce4-8ff9-4950-a921-1916987cf355",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Kevin <kevinchenkai@126.com>"
+    }
+  }
+}
