@@ -47,7 +47,7 @@ python3 "$BRIDGE" batch --items items.jsonl --template template.txt \
 | codex | `~/.codex/models_cache.json` 里的 `slug` | 例：`gpt-6-luna`、`gpt-6-sol`、`gpt-6.2-sol`、`gpt-5.6-luna`；effort 用 `--effort` |
 | claude | 模型 ID 如 `claude-haiku-5-5`、`claude-sonnet-5-5` | effort 只接受 `low/medium/high/xhigh/max` |
 | grok | `grok models` | `grok-4.7` + `--effort high` |
-| agy | `agy models` | `gemini-4-hydrogen-medium` 等，档位写在 ID 里（Hydrogen 另有 xhigh） |
+| agy | `agy models` | `gemini-helium-*`（没有 `4-`）、`gemini-4-hydrogen-*`、`gemini-4-neon-*`，档位写在 ID 里，各有 low/medium/high/xhigh |
 
 `call.py doctor` 会同时检查各家是否已登录。
 
@@ -58,7 +58,6 @@ python3 "$BRIDGE" batch --items items.jsonl --template template.txt \
 | 目标 / 模型 | 单批耗时（均值 / 中位 / 最大） | 备注 |
 |---|---|---|
 | codex `gpt-6-luna` medium | 33 / 34 / 48 s | 稳定；有 token 用量 |
-| agy `gemini-3.8-flash-medium` | 25 / 18 / 76 s | 最快；无失败；agy 非只读，只给它自己的提示词材料 |
 | cursor `gpt-5.6-luna-medium` | 53 / 52 / 73 s | 用量字段为空 |
 | cursor `grok-4.7-high` | 411 / 397 / 553 s | **12 批里 2 批超过默认 600 s 超时** → `--timeout 1500` |
 | grok `grok-4.7` high | 约 327 s / 5 个决策点 | 推理很长（输出 token 约为输入的 1.6 倍）；小批（5）+ `--timeout 1500`；平凡问题也要 ~47 s |
@@ -83,7 +82,7 @@ Haiku 5.5 对 gpt-6-luna（2026-10-08/09 评测与标注实验，low 档，每�
 |---|---|---|---|---|---|
 | cursor `gpt-6-luna-medium`（12-04） | **44** / 44 | 24/24 | 13.0 / 12.4 s | 242 | 未校准（每次约 1.4 万 token，Other 池） |
 | agy `gemini-4-hydrogen-medium`（11-16） | **43** / 43 | 24/24 | 14.3 / 13.1 s | 906 | 订阅额度 |
-| agy `gemini-3.8-flash-medium` | **43** / 43 | 24/24 | 16.3 / 14.5 s | 1099 | 订阅额度 |
+| agy `gemini-helium-medium`（12-22，现默认） | 42 / 42 | 24/24 | 12.2 / 11.4 s | 659 | 订阅额度 |
 | cursor `deepseek-v41-flash-1017-high`（11-03） | 42 / 42 | 24/24 | 12.6 / 12.0 s | 403 | ≈0.001% Other 池（按平台平均单价估） |
 | cursor `grok-4.7-low` | 42 / 42 | 24/24 | 22.3 / 18.8 s | 733 | ≈0.006% Cursor 池 |
 | cursor `grok-4.7-medium` | 42 / 42 | 24/24 | 35.0 / 24.2 s | 1392 | ≈0.010% Cursor 池 |
@@ -118,11 +117,13 @@ Haiku 5.5 对 gpt-6-luna（2026-10-08/09 评测与标注实验，low 档，每�
   - 按题对比：与 grok-4.7-low 是各对 2 题，分不出；只有它错的是 math-1670（其他 12 个配置全对）。
   - 成本：11-03 平台读数是 6570.3 万 token 占 Other 池 4.5%，约 0.07%/百万 token。同一读数里 GLM 约 0.23、Haiku 约 0.38、luna 约 1.10。
   - 这是含缓存读取的平均单价，随用法变化。表中单次成本是用它乘每次约 1.55 万 token 估的，未用本轮用量校准；批量跑之前先探路几次，再看用量页。
-- **`gemini-4-hydrogen-medium`**（11-16 起是 agy 默认）：48 题严格 43、只看内容 43、短答格式 24/24，与被它替换的 `gemini-3.8-flash-medium` **同分**，中位 13.1 秒（快 1.4 秒）、输出 token 906（少约 18%）。
-  - 逐题只差 2 题，各对 1 题（Hydrogen 多对 ocnli-110，少对 tnews-335），p=1.00，**分不出高下**；这轮比 10-16 那轮晚一个月，差异也可能只是隔天波动。
+- **`gemini-helium-medium`**（2026-12-22 起是 agy 默认）：48 题严格 42、只看内容 42、短答格式 24/24，中位 11.4 秒、输出 token 659。
+  - 与 `gemini-4-hydrogen-medium` 只差 1 题（只有 Hydrogen 对 ocnli-196），p=1.00，**分不出高下**；中位快 1.7 秒、输出少约 27%，但两轮隔了一个多月，都是单次采样。
+  - 失分 6 题：clue_ner-904、math-1870、math-1798、tnews-525、tnews-335、ocnli-196；前 5 题 Hydrogen 也错。
+- **`gemini-4-hydrogen-medium`**（11-16 至 12-22 是 agy 默认）：48 题严格 43、只看内容 43、短答格式 24/24，中位 13.1 秒、输出 token 906。这轮比 10-16 那轮晚一个月，差异也可能只是隔天波动。
   - 与表中其他配置两两比，只有自己对的题最多 5 题、只有对方对的最多 1 题，p 全部 ≥0.06，没有一项达到显著。
   - 失分 5 题：clue_ner-904、math-1870、tnews-525 是 9 个配置全错；math-1798、tnews-335 只有 1 个配置答对。
-  - Hydrogen 另有 `xhigh` 档未测；`--effort` 只验证过 low/medium/high，xhigh 须写进模型 ID。
+  - Hydrogen、Helium 的其他档位，以及 `gemini-4-neon-*` 都未测；`--effort` 只验证过 low/medium/high，xhigh 须写进模型 ID。
 
 ## 4. 写法要点（都是踩过的）
 1. **一批 ≤10 个样本**（长样本更少），每个样本带唯一 id。**返回的 id 必须与本批完全一致**才算完成——

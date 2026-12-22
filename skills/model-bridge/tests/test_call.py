@@ -754,7 +754,7 @@ class AgyTests(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr)
         result = json.loads(process.stdout)
         self.assertEqual((result["status"], result["text"]), ("ok", "review completed"))
-        self.assertEqual(result["requested_model"], "gemini-4-hydrogen-medium")
+        self.assertEqual(result["requested_model"], "gemini-helium-medium")
         record = json.loads(self.record.read_text())
         self.assertEqual(record["args"][record["args"].index("--output-format") + 1], "stream-json")
         self.assertNotIn("-p", record["args"])
@@ -767,18 +767,18 @@ class AgyTests(unittest.TestCase):
         self.assertEqual(result["usage"]["input_tokens"], 5)
 
     def test_bare_model_accepts_effort(self):
-        process = self.invoke(extra=["--model", "gemini-3.8-flash", "--effort", "high"])
+        process = self.invoke(extra=["--model", "gemini-helium", "--effort", "high"])
         self.assertEqual(process.returncode, 0, process.stderr)
         args = json.loads(self.record.read_text())["args"]
         self.assertEqual(args[args.index("--effort") + 1], "high")
-        self.assertEqual(args[args.index("--model") + 1], "gemini-3.8-flash")
+        self.assertEqual(args[args.index("--model") + 1], "gemini-helium")
 
     def test_invalid_requests_are_rejected_before_calling(self):
         big = self.root / "big.txt"
         big.write_text("x" * (160 * 1024))
         cases = [
-            (["--model", "gemini-3.8-flash-low", "--effort", "high"], "已含档位"),
-            (["--model", "gemini-3.8-flash", "--effort", "xhigh"], "未经验证"),
+            (["--model", "gemini-helium-low", "--effort", "high"], "已含档位"),
+            (["--model", "gemini-helium", "--effort", "xhigh"], "未经验证"),
             (["--workspace", str(self.root)], "不是只读"),
             (["--image", str(self.root / "missing.png")], "--image"),
             (["--context", str(big)], "150 KiB"),

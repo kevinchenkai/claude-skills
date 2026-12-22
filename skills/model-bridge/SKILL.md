@@ -76,7 +76,7 @@ Cursor 使用 `--trust` 确认工作目录可信；不自动启用 `--force` / `
 | claude | `claude-sonnet-5-5` / `medium` | `claude -p` |
 | grok | `grok-4.7` / `high` | `grok --prompt-file` |
 | cursor | `grok-4.7-low` / 编码在模型 ID 里 | `cursor-agent -p --mode ask` |
-| agy | `gemini-4-hydrogen-medium` / 编码在模型 ID 里 | `agy --output-format stream-json`（stdin 传提示词） |
+| agy | `gemini-helium-medium` / 编码在模型 ID 里 | `agy --output-format stream-json`（stdin 传提示词） |
 
 这些是可覆盖的本技能默认值，不是“最新模型”声明。Claude 也可传 `sonnet` 动态别名。Cursor 默认 `grok-4.7-low`，不用 `auto`，因为 `auto` 会由 Cursor 自选模型。按 10-16 实测，low 档与 medium、high 同分，但最快、最省。
 Codex 默认 `gpt-6-luna` / `high`（2026-12-04 起，此前是 `gpt-6.1-sol` / `medium`）：luna 的 medium 在短题上基本不推理，48 题 36 分，high 42 分。显式指定其他 Codex 模型而不给 `--effort` 时仍是 `medium`；需要更强的独立意见时传 `--model gpt-6.2-sol`。
@@ -98,15 +98,20 @@ Codex 文本任务加 `--ephemeral`，不再往 `~/.codex/sessions` 和 Codex �
 
 ## 通过 agy 使用 Gemini（含出图）
 
-`run agy` 调用 Antigravity CLI（订阅登录，无 API Key），可选模型见 `agy models`
-（如 `gemini-4-hydrogen-{low,medium,high,xhigh}`、`gemini-4-argon-{low,medium,high}`、
-`gemini-3.8-flash-{low,medium,high}`）。档位要么写在模型 ID 里，
-要么用裸模型名（如 `gemini-4-hydrogen`）加 `--effort low|medium|high`；两者叠加 agy 会报冲突，脚本调用前拒绝。
-`--effort` 只验证过 low/medium/high；Hydrogen 的 xhigh 档须写进模型 ID（`gemini-4-hydrogen-xhigh`）。
+`run agy` 调用 Antigravity CLI（订阅登录，无 API Key），可选模型以 `agy models` 为准。
+常用三组（2026-12-22 列表，agy 1.6.1），各有 `low/medium/high/xhigh` 四档：
+
+- Helium：`gemini-helium-{low,medium,high,xhigh}`（默认 `gemini-helium-medium`；ID 里没有 `4-`）
+- Hydrogen：`gemini-4-hydrogen-{low,medium,high,xhigh}`
+- Neon：`gemini-4-neon-{low,medium,high,xhigh}`
+
+48 题实测：`gemini-helium-medium` 42、`gemini-4-hydrogen-medium` 43，分不出高下，Helium 略快；其余档位和 Neon 未评测。档位要么写在模型 ID 里，
+要么用裸模型名（如 `gemini-helium`）加 `--effort low|medium|high`；两者叠加 agy 会报冲突，脚本调用前拒绝。
+`--effort` 只验证过 low/medium/high；xhigh 档须写进模型 ID（如 `gemini-helium-xhigh`）。
 
 ```bash
 python3 "$SKILL_DIR/scripts/call.py" run agy --task plan-review \
-  --model gemini-3.1-pro-high \
+  --model gemini-helium-high \
   --prompt-file /absolute/path/request.txt --context /absolute/path/plan.md
 
 python3 "$SKILL_DIR/scripts/call.py" run agy --task image \

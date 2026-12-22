@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 
 PROVIDERS = ("claude", "codex", "cursor", "grok", "agy")
 DEFAULT_MODELS = {"claude": "claude-sonnet-5-5", "codex": "gpt-6-luna", "cursor": "grok-4.7-low", "grok": "grok-4.7",
-                  "agy": "gemini-4-hydrogen-medium"}
+                  "agy": "gemini-helium-medium"}
 DEFAULT_EFFORT = {"claude": "medium", "codex": "medium", "cursor": None, "grok": "high", "agy": None}
 CODEX_IMAGE_MODEL = "gpt-6.2-sol"  # 出图不跟随文本默认值
 MODEL_EFFORT = {("codex", "gpt-6-luna"): "high"}  # 12-04 实测：medium 在短题上不推理，48 题 36 分，high 42 分
@@ -778,7 +778,7 @@ def run(args):
         if effort not in AGY_EFFORTS:
             raise CallError("agy 的 --effort 只验证过 %s；%s 未经验证，已拒绝。" % ("/".join(AGY_EFFORTS), effort))
         if AGY_MODEL_SUFFIX.search(model):
-            raise CallError("模型 ID %s 已含档位，agy 不接受它再叠加 --effort；用裸模型名（如 gemini-3.8-flash）加 --effort，或只用带档位的 ID。" % model)
+            raise CallError("模型 ID %s 已含档位，agy 不接受它再叠加 --effort；用裸模型名（如 gemini-helium）加 --effort，或只用带档位的 ID。" % model)
     if args.provider == "claude" and effort not in CLAUDE_EFFORTS:
         raise CallError("Claude 的 --effort 只支持 %s；%s 会被 CLI 静默忽略，已拒绝。" % ("/".join(CLAUDE_EFFORTS), effort))
     if args.output_dir:

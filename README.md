@@ -161,7 +161,7 @@ for D in claude cursor codex grok; do stat -f '%i' ~/.$D/skills/wps365-cli/SKILL
 | **Codex**（OpenAI） | `codex exec` | `gpt-6-luna` / high；出图 `gpt-6.2-sol` / medium | ✅ 只读沙箱 | ✅ 内置 imagegen，支持参考图编辑，校验来源 | ChatGPT 登录 | ✅ |
 | **Cursor Agent** | `cursor-agent -p --mode ask` | `grok-4.7-low`（可选 `grok-4.7-high` 等） | ✅ 只读 ask 模式 | — | Cursor 账号 | ✅ |
 | **Grok CLI**（xAI） | `grok --prompt-file` | `grok-4.7` / high | ✅ plan 模式 | — | grok.com 登录 | ⚠️ 额度用尽，仅离线测试 |
-| **Antigravity**（`agy`，Gemini） | `agy --output-format stream-json` | `gemini-4-hydrogen-medium` | ✅ **但无头模式不是只读**，见下 | ✅ image-generator 子代理，支持参考图编辑，校验来源 | Google 订阅登录 | ✅ |
+| **Antigravity**（`agy`，Gemini） | `agy --output-format stream-json` | `gemini-helium-medium` | ✅ **但无头模式不是只读**，见下 | ✅ image-generator 子代理，支持参考图编辑，校验来源 | Google 订阅登录 | ✅ |
 
 - **调用方 / 目标**：Claude Code、Codex、Cursor、Grok CLI 四端共用这份目录，都可以当调用方；
   五个 AI 都可以当**被调用的目标**。Antigravity 目前只当目标，没有给它配调用方软链。
@@ -189,7 +189,7 @@ for D in claude cursor codex grok; do stat -f '%i' ~/.$D/skills/wps365-cli/SKILL
 ```
 
 ```text
-用 model-bridge，请 Gemini（agy，gemini-3.1-pro-high）评审这份方案，只报告可行动的问题。
+用 model-bridge，请 Gemini（agy，gemini-helium-high）评审这份方案，只报告可行动的问题。
 ```
 
 终端里也能直接调：
