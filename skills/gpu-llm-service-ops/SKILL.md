@@ -1,7 +1,7 @@
 ---
 name: gpu-llm-service-ops
 description: >-
-  Operate SSH-accessed GPU servers (KSP: train-1, vscode, vla-h200, h100-1..4, ksp-h20-1; hanhai: hanhai-train-1, train-h20) for conda envs and services: vLLM, ComfyUI, ai-toolkit, kohya_ss, LlamaFactory, OneTrainer. Use for shared /nfs/envs, Juscent bin scripts, GPU binding, tmux services, SSH tunnels, model stores and symlinks, custom nodes, task/usage stats, latency and storage benchmarks, KAS multi-node training, KS3 (ks3util) transfers, or speech-to-text (ASR, Whisper) and burned-in subtitle OCR on video or audio files.
+  Operate SSH-accessed GPU servers (KSP: train-1, vscode, vla-h200, ksp-h200-1, h100-1..4, ksp-h20-1, seasun-h20; hanhai: h200-1, hanhai-train-1) for conda envs and services: vLLM, ComfyUI, ai-toolkit, kohya_ss, LlamaFactory, OneTrainer. Use for shared /nfs/envs, Juscent bin scripts, GPU binding, tmux services, SSH tunnels, model stores and symlinks, custom nodes, task/usage stats, latency and storage benchmarks, KAS multi-node training, KS3 (ks3util) transfers, or speech-to-text (ASR, Whisper) and burned-in subtitle OCR on video or audio files.
 ---
 
 # GPU LLM Service Ops
@@ -50,37 +50,43 @@ Use these defaults unless the user gives different paths.
 
 Mac `~/.ssh/config` aliases were reshuffled on 2026-11-13 and 2026-11-17. **Docs, memories and scripts written before 2026-11-17 that say `train-1` or `vscode` mean the hanhai pods**: read them as `hanhai-train-1` / the retired hanhai vscode.
 
-**KSP fleet (current; `User root`, key `~/.ssh/ksp`, port 22):**
+**KSP fleet (current; `User root`, key `~/.ssh/ksp`; port 22, except `vla-h200`, `ksp-h200-1` and `h100-3` on 2222). Hardware and cgroup below were probed on 2026-12-08; re-probe before relying on them:**
 
 | Alias | Hardware · cgroup | Notes |
 | --- | --- | --- |
-| **`train-1`** | 2×H20 · 16 CPU / 64 GiB | KSP pod since 2026-11-17 (`172.20.249.3`). **Juscent stack not installed** (no `/home/jovyan/code/src`, no conda envs, no services); `/home/share/game/juscent/bin` is visible but untested here. Probe before assuming anything. |
-| **`vscode`** (= `ksp-145`, public `vscode-pub`) | 2×H20 · 32 CPU / 128 GiB | Personal dev / jump pod (`172.20.251.145`, EIP `120.92.90.22`). No ComfyUI. Default host for ASR/OCR and the LLM-WIKI. |
-| `vla-h200` | 8×H200 | ComfyUI/H3 host for my own distribution (see below). |
-| `h100-1` … `h100-4` (`h100-3` = `ksp-h100-3`) | 8×H100 each · 164 CPU / 1600 GiB | Others' jobs may be running (check `nvidia-smi` and cgroup `cpu.stat` first). |
-| `ksp-h20-1` | 8×H20 · 190 CPU / 900 GiB | — |
+| **`train-1`** | 2×H20 · 8 CPU / 64 GiB | KSP pod since 2026-11-17 (`172.20.249.3`). **Juscent stack not installed** (no `/home/jovyan/code/src`). On 2026-12-08 the cards were busy: ComfyUI 0.45.0 on `127.0.0.1:8290` (tmux `ctl-comfy-g0`) and another service on 8291 (`ctl-nemotron-g1`), about 44 GB per card. Not started by this skill, so do not stop them. |
+| **`vscode`** (= `ksp-145`, public `vscode-pub`) | **4×H20** · 32 CPU / 256 GiB | Personal dev / jump pod (`172.20.251.145`, EIP `120.92.90.22`). No ComfyUI. On 2026-12-08 a vLLM on port 8104 held about 87 GB on GPU0 and on GPU1, and GPU2–3 were free. Default host for ASR/OCR and the LLM-WIKI. |
+| `vla-h200` | 8×H200 · 162 CPU / 1600 GiB | Hostname `gm403-worker-*` since the pod was rebuilt. ComfyUI/H3 host for my own distribution (see below). Six of the eight cards were in use on 2026-12-08. |
+| `ksp-h200-1` | 8×H200 · 148 CPU / 1000 GiB (2026-12-22) | Port 2222. Idle on 2026-12-08 and 2026-12-22. |
+| `h100-1`, `h100-2` | 8×H100 each · 164 CPU / 1800 GiB | Others' jobs are running; check `nvidia-smi` and cgroup `cpu.stat` first. |
+| `h100-3` (= `ksp-h100-3`) | 8×H100 · 96 CPU / 800 GiB | Hostname `gm402-worker-*`, port 2222. H3 batch host (see comfyui-env README). Idle on 2026-12-08. |
+| `h100-4` | 8×H100 | ssh timed out on 2026-12-08. |
+| `ksp-h20-1` | **2×H20** · 128 CPU / 600 GiB | Others' jobs are running. |
+| `seasun-h20` | **2×H100** 80GB · 64 CPU / 256 GiB | The name is historical. It runs the jx3 customer-service stack (ports 8080–9302, MySQL, Redis) and has no internet egress. Leave it alone unless the task is about that stack. |
 
 KSP notes:
 
-- All pods mount `/home/share`, `/home/share1` (JuiceFS), the shared `/nfs` (`/nfs/envs/*`) and a persistent `/home/jovyan` (ceph-fuse). Everything else, including `/root` and `/opt`, is reset when the container restarts.
+- All pods mount `/home/share`, `/home/share1` (JuiceFS) and a persistent `/home/jovyan` (ceph-fuse). Everything else, including `/root` and `/opt`, is reset when the container restarts.
+- **`/nfs` is not the same volume on every pod (2026-12-22).** On `vscode`, `train-1`, `vla-h200`, `ksp-h200-1`, `h100-2` and `h100-3`, `/nfs` is a 1 TiB CephFS volume and the old 4.9 TiB shared NFS is mounted at `/nfs1`. On `h100-1`, `ksp-h20-1`, `seasun-h20` and hanhai `h200-1`, `/nfs` is still the old NFS. The two `envs/` trees have diverged: for example `tts-*` and `vllm-qwen4` exist only on CephFS, and `vllm-qwen4-<hash>` only on NFS. Before using or changing an env, run `mount | grep /nfs` and check that it exists on that host.
 - `huggingface.co` is reachable directly (the hanhai pods needed hf-mirror).
 - In-container `free`, `uptime`, `ps` ELAPSED/%CPU are LXCFS-virtualised; trust `/sys/fs/cgroup/{cpu.max,memory.max,cpu.stat}` and `/proc/zoneinfo` instead.
 - The pods sit behind Istio: a single `Connection reset` / timeout is often transient, so retry once before calling a host down.
 - `vscode` restore after a restart: `bash /home/jovyan/chenkai/vscode-init/restore.sh` (prompt, `ks3util` alias, in-pod KSP ssh config). Its `README.md` has the acceptance checklist; from outside the VPN use `ssh -J vscode-pub <alias>`.
-- ComfyUI / H3 on KSP: use my distribution `Juscent/scripts/comfyui-env/README.md` in chenkai_airepo (ports `8290+GPU`, deployed with `deploy.sh`), not the colleague's `juscent/bin/comfyui.sh`.
+- ComfyUI / H3 on KSP: use my distribution `Juscent/scripts/comfyui-env/README.md` in chenkai_airepo (ports `8290+GPU`, deployed with `deploy.sh`), not the colleague's `juscent/bin/comfyui.sh`. Identify machines by `hostname`: `vla-h200` and `h100-3` were rebuilt with new hostnames, so the README's machine table is out of date.
 
 **hanhai fleet (gateway `hanhai-prod.ai.kingsoft.com:2222`, key `~/.ssh/id_rsa`; users differ per alias):**
 
 | Alias | Status | Full SSH |
 | --- | --- | --- |
-| `hanhai-train-1` | was alias `train-1` until 2026-11-17; **no GPUs as of 2026-11-17**. Code still under `/home/jovyan/code/src`; all Juscent-stack runbooks below were written for it. | `ssh -p 2222 juscent-train-1-hh-970624@hanhai-prod.ai.kingsoft.com` |
-| `train-h20` | storage benchmarking host (`references/storage_io_bench.md`); gateway refused login on 2026-11-17 | `ssh -p 2222 juscent-train-h20-hh-970624@hanhai-prod.ai.kingsoft.com` |
+| `hanhai-train-1` | was alias `train-1` until 2026-11-17; **no GPUs** (4 CPU / 8 GiB on 2026-12-08). Code still under `/home/jovyan/code/src`; all Juscent-stack runbooks below were written for it. | `ssh -p 2222 juscent-train-1-hh-970624@hanhai-prod.ai.kingsoft.com` |
+| `h200-1` | 8×H200, driver 575 (cu129 envs only) · 96 CPU / 800 GiB; others' jobs running (2026-12-08) | alias in `~/.ssh/config` |
+| `train-h20`, `h200-2`, `vscode-h200`, `vla-h100`, `vla-h100-2`, `vla-h100-3` | the gateway closed the connection on 2026-12-08 (twice each), so treat them as down. `train-h20` was the storage benchmarking host (`references/storage_io_bench.md`) | aliases in `~/.ssh/config` |
 | ~~hanhai vscode~~ (ultra, `vscode-h20-0`) | **offline 2026-11-17**, alias removed. ComfyUI 8189/8190, `/home/jovyan/bin/*-gpu*.sh` wrappers and the ASR/OCR timings came from it. | ~~`vscode-h20-hh-970624@…`~~ |
 | ~~`lintrain`~~ | **offline 2026-11-17**, alias removed | — |
-| ~~`infer-1`~~ | decommissioned 2026-07-17 (pod still answers, no role) | — |
+| ~~`infer-1`~~ | decommissioned 2026-07-17 (pod still answers, no GPU) | — |
 
 ```bash
-ssh train-1 | ssh vscode | ssh vla-h200 | ssh h100-3 | ssh ksp-h20-1   # KSP
+ssh train-1 | ssh vscode | ssh vla-h200 | ssh ksp-h200-1 | ssh h100-3   # KSP
 ssh -J vscode-pub h100-3                                                # KSP from outside the VPN
 ssh hanhai-train-1                                                      # hanhai (no GPU)
 ```
@@ -141,7 +147,7 @@ Do not treat a modified `PATH` as equivalent to conda activation.
 - Put LLM-oriented models under `/home/share/game/seasun/models` and ComfyUI/image-generation models under `/home/share/game/juscent/models`. For ai-toolkit, choose the store by model namespace: Flux/Qwen-Image/ComfyUI-compatible training should use the Juscent store and cache; generic LLM training should use the Seasun store and cache.
 - Perception/utility models (faster-whisper, RapidOCR, SigLIP2, InsightFace, Qwen3 embedding/reranker, etc.; the movieDB set) live under `/home/share/models/` (root-owned: `sudo mkdir` + `chown jovyan:root`). See `references/asr_ocr.md`.
 - Symlink ComfyUI local model folders to the shared store; avoid copying multi-GB model files into source trees.
-- Never `pip install`, untar, or build into `/nfs/envs` casually: NFS writes measured **~145 MB/s vs ~950 MB/s** on both JuiceFS volumes and do not scale with concurrency, and the volume is shared across hosts. Install to local disk and move, or accept a slow serialized write. See `references/storage_io_bench.md`.
+- Never `pip install`, untar, or build into `/nfs/envs` casually: NFS writes measured **~145 MB/s vs ~950 MB/s** on both JuiceFS volumes and do not scale with concurrency, and the volume is shared across hosts. The CephFS `/nfs` on some KSP pods has not been benchmarked, but it is shared too. Install to local disk and move, or accept a slow serialized write. See `references/storage_io_bench.md`.
 - For ComfyUI custom node work, inspect README, requirements, and model-loading code before installing dependencies or downloading models.
 - For ComfyUI node runtime import errors, capture the failing stack from `tmux comui` or `/tmp/comfyui.log`, identify the package import path, then install the narrowest missing dependency in the active ComfyUI env. For CUDA extension packages, first record Python, Torch, CUDA runtime, driver, and GPU; prefer a wheel matching the existing Torch ABI and install with `--no-deps` unless deliberately changing Torch.
 - When opening Mac-to-GPU tunnels, verify both the remote endpoint and the local forwarded endpoint.
@@ -152,7 +158,7 @@ Do not treat a modified `PATH` as equivalent to conda activation.
 - Juscent control scripts use `set -u` and temporarily `set +u` around `conda activate` (conda deactivate hooks can abort on unset `CONDA_BACKUP_*`). Preserve that pattern when editing scripts.
 - JuiceFS `bin/` may be root-owned; creating/deleting files often needs `sudo`; editing existing jovyan-owned scripts may not.
 - **KS3 (`ks3util`)**: always `-f` on overwrite (else it prompts `(y or N)` — downloads hang, uploads skip silently); run in a work dir or `--log-path`; long jobs in tmux with `< /dev/null` and an `EXIT=` marker; verify sizes/md5 after transfer. Mac must use the external endpoint, the cluster needs no `sudo`, never print or pass keys, and `rm`/`mv`/`sync --delete` need the data owner's consent. Details: `references/ks3util.md`.
-- **ASR / OCR**: default host `ssh vscode` (KSP, no ComfyUI on its GPUs), env `source /nfs/envs/moviedb-env.sh`. For single-speaker talks use ASR + LLM correction and skip OCR. OCR stays on CPU; ASR uses a GPU only when that card's ComfyUI queue is empty and at least 6 GB is free. Exit 0 from Whisper can still be pure hallucination, so honour `ASR_SUSPECT` and spot-check the text. Details: `references/asr_ocr.md`.
+- **ASR / OCR**: default host `ssh vscode` (KSP, no ComfyUI; its vLLM usually occupies GPU0–1), env `source /nfs/envs/moviedb-env.sh`. For single-speaker talks use ASR + LLM correction and skip OCR. OCR stays on CPU. ASR uses a GPU only when the card has at least 6 GB free and no busy ComfyUI queue; pin it with `CUDA_VISIBLE_DEVICES`. Exit 0 from Whisper can still be pure hallucination, so honour `ASR_SUSPECT` and spot-check the text. Details: `references/asr_ocr.md`.
 
 ## Workflow
 

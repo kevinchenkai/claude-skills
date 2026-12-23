@@ -1,8 +1,8 @@
 # ASR and OCR
 
 Speech-to-text with faster-whisper large-v3 and burned-in subtitle OCR with RapidOCR (PP-OCRv6).
-**Default host: `ssh vscode`** (KSP pod: 2×H20, driver 615, cgroup 32 CPU / 128 GiB, no ComfyUI on the cards), even though the skill's general default is `train-1`.
-The numbers below were measured on the hanhai vscode pod (2×H20, driver 575) on 2026-11-08; that pod went offline on 2026-11-17 and nothing has been re-measured on KSP yet, so run a short probe before quoting speeds. `/nfs/envs/moviedb-env.sh` is present on `vscode` (checked 2026-11-17).
+**Default host: `ssh vscode`** (KSP pod: 4×H20, driver 615, cgroup 32 CPU / 256 GiB on 2026-12-08; no ComfyUI, but a vLLM on port 8104 usually holds about 87 GB on GPU0 and on GPU1), even though the skill's general default is `train-1`.
+The numbers below were measured on the hanhai vscode pod (2×H20, driver 575) on 2026-11-08; that pod went offline on 2026-11-17. On KSP only a smoke test has run: on 2026-12-08 `asr_transcribe.py --device cuda` loaded the model and decoded on `vscode` GPU2 under driver 615. Speeds have not been re-measured, so run a short probe before quoting them. `/nfs/envs/moviedb-env.sh` is present on `vscode` (checked 2026-12-08: same file on the CephFS `/nfs` and the old NFS `/nfs1`, faster-whisper 1.2.1 / ctranslate2 4.8.2 / onnxruntime-gpu 1.25.1 import).
 
 ## Pick the source of the text
 
@@ -31,11 +31,11 @@ Calling `/nfs/envs/moviedb/bin/python` directly without the env script loses `LD
 
 ## Choose the device
 
-1. Check the cards, and the ComfyUI queue if the host runs one (`vscode` has none; on the hanhai pod ComfyUI held about 52 GB per card even when idle):
+1. Check the cards, and the ComfyUI queue if the host runs one (`vscode` has none, but its vLLM fills GPU0–1, so ASR normally goes to GPU2 or GPU3; on the hanhai pod ComfyUI held about 52 GB per card even when idle):
    ```bash
    ssh vscode 'nvidia-smi --query-gpu=index,memory.used,memory.total,utilization.gpu --format=csv,noheader; for p in 8189 8190; do curl -s -m 5 localhost:$p/queue; echo; done'
    ```
-2. **ASR:** if the card has at least 6 GB free and no ComfyUI queue on it is busy, use `--device cuda`. Otherwise use `--device cpu`. On a host that does run ComfyUI, an unreachable queue counts as busy.
+2. **ASR:** if the card has at least 6 GB free and no ComfyUI queue on it is busy, use `--device cuda` and pin that card with `CUDA_VISIBLE_DEVICES=<n>`. Otherwise use `--device cpu`. On a host that does run ComfyUI, an unreachable queue counts as busy.
 3. **OCR: CPU, always.** On 2026-10-11 two H200 machines hit driver hangs while onnxruntime-gpu OCR shared cards with vLLM GLM (root cause unproven), so the script has no GPU option.
 
 | Task on the hanhai vscode pod (2026-11-08) | Speed (model load included) | Notes |
@@ -51,7 +51,7 @@ Under about a minute, pipe the script over stdin. Nothing needs deploying:
 ```bash
 S=<skill dir>/scripts
 ssh vscode 'source /nfs/envs/moviedb-env.sh; python - /path/a.mp4 --device cpu' < $S/asr_transcribe.py
-ssh vscode 'source /nfs/envs/moviedb-env.sh; CUDA_VISIBLE_DEVICES=0 python - /path/a.mp4 --device cuda --out /tmp/a.jsonl' < $S/asr_transcribe.py
+ssh vscode 'source /nfs/envs/moviedb-env.sh; CUDA_VISIBLE_DEVICES=2 python - /path/a.mp4 --device cuda --out /tmp/a.jsonl' < $S/asr_transcribe.py
 ```
 
 Anything longer goes in tmux with a `ck-` session name and a log file:
@@ -87,8 +87,8 @@ Not yet measured; these rules follow from the error types seen in the ASR/OCR co
 - **Homophones are not errors** when checking dialogue: 他/她/它 and similar pass; wrong content fails.
 - **OCR reads picture text and watermarks.** Raw frames produced Latin noise (`KCON`, `MNY`), and a corner Douyin watermark on the subtitle row was pasted into every line and made different subtitles merge. The script keeps boxes near the centre that contain CJK and drops single-frame lines. A centred logo or an end card (来抖音发现更多创作者) still gets through.
 - **OCR misreads and variant characters remain.** Examples: 木知道, 上莱吧, 了→7, and traditional forms 別/沒/換. Normalise those before comparing text.
-- **Set thread counts explicitly.** `vscode` reports 192 cores with a 32-CPU cgroup quota (the hanhai pod: 224 / 32); library defaults oversubscribe. Keep workers × 4 and `--threads` within the quota, and check `/sys/fs/cgroup/cpu.max` on other hosts.
-- **Memory limits change.** Check `/sys/fs/cgroup/memory.max` before large runs (hanhai pod 256 GiB on 2026-11-08; `vscode` 128 GiB on 2026-11-17).
+- **Set thread counts explicitly.** `vscode` reports 224 cores with a 32-CPU cgroup quota (2026-12-08); library defaults oversubscribe. Keep workers × 4 and `--threads` within the quota, and check `/sys/fs/cgroup/cpu.max` on other hosts.
+- **Memory limits change.** Check `/sys/fs/cgroup/memory.max` before large runs (hanhai pod 256 GiB on 2026-11-08; `vscode` 128 GiB on 2026-11-17, 256 GiB on 2026-12-08).
 - **Never upgrade onnxruntime-gpu past 1.25.1 here.** 1.27+ needs CUDA 13 and silently falls back to CPU on driver 575 (KSP hosts run driver 615; untested there). `rapidocr` also pulls in CPU `onnxruntime`, which shadows the GPU module.
 
 ## Whole film or series (movieDB)
