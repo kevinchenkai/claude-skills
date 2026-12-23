@@ -1,7 +1,7 @@
 ---
 name: gpu-llm-service-ops
 description: >-
-  Operate SSH-accessed GPU servers (KSP: train-1, vscode, vla-h200, ksp-h200-1, h100-1..4, ksp-h20-1, seasun-h20; hanhai: h200-1, hanhai-train-1) for conda envs and services: vLLM, ComfyUI, ai-toolkit, kohya_ss, LlamaFactory, OneTrainer. Use for shared /nfs/envs, Juscent bin scripts, GPU binding, tmux services, SSH tunnels, model stores and symlinks, custom nodes, task/usage stats, latency and storage benchmarks, KAS multi-node training, KS3 (ks3util) transfers, or speech-to-text (ASR, Whisper) and burned-in subtitle OCR on video or audio files.
+  Operate SSH-accessed GPU servers (KSP: train-1, vscode, vla-h200, ksp-h200-1, h100-1..4, ksp-h20-1, seasun-h20; hanhai: h200-1, hanhai-train-1) for conda envs and services: vLLM, ComfyUI, ai-toolkit, kohya_ss, LlamaFactory, OneTrainer. Use for shared /nfs/envs, Juscent bin scripts, GPU binding, tmux services, SSH tunnels, model stores and symlinks, custom nodes, task/usage stats, latency and storage benchmarks, KAS multi-node training, KS3 (ks3util) transfers, or speech-to-text (ASR, Qwen3-ASR, Whisper) and burned-in subtitle OCR on video or audio files.
 ---
 
 # GPU LLM Service Ops
@@ -23,7 +23,7 @@ Read **only** the reference for the task at hand; do not load all of `references
 | Storage I/O benchmarking & placement (JuiceFS / NFS / local) | — | [storage_io_bench.md](references/storage_io_bench.md) |
 | Multi-node KAS / VeOmni / NCCL-IB training | — | [kas_multinode_ib.md](references/kas_multinode_ib.md) |
 | KS3 upload/download (cluster ↔ KS3 ↔ Mac), verification | `ks3util` with `-f` | [ks3util.md](references/ks3util.md) |
-| ASR (faster-whisper) and burned-in subtitle OCR (RapidOCR); **default host `vscode`** | `scripts/asr_transcribe.py`, `scripts/ocr_burned_subs.py` | [asr_ocr.md](references/asr_ocr.md) |
+| ASR (Qwen3-ASR, faster-whisper) and burned-in subtitle OCR (RapidOCR); **default host `vscode`** | `scripts/asr_transcribe.py`, `scripts/ocr_burned_subs.py` | [asr_ocr.md](references/asr_ocr.md) |
 
 ## When To Use
 
@@ -145,7 +145,7 @@ Do not treat a modified `PATH` as equivalent to conda activation.
 - For complex `tmux send-keys` commands with variables, quotes, pipes, or redirects, write a short remote script under `/tmp` and send only the script path to tmux.
 - For vLLM launches, always use the canonical script `/home/share/game/seasun/vllm/start_vllm.sh` — do not inline `vllm serve` arguments. To switch models, edit `model_path` and `model_name` in that script. Launch via: `tmux send-keys -t vllm "bash /home/share/game/seasun/vllm/start_vllm.sh 2>&1 | tee /tmp/vllm.log" Enter`.
 - Put LLM-oriented models under `/home/share/game/seasun/models` and ComfyUI/image-generation models under `/home/share/game/juscent/models`. For ai-toolkit, choose the store by model namespace: Flux/Qwen-Image/ComfyUI-compatible training should use the Juscent store and cache; generic LLM training should use the Seasun store and cache.
-- Perception/utility models (faster-whisper, RapidOCR, SigLIP2, InsightFace, Qwen3 embedding/reranker, etc.; the movieDB set) live under `/home/share/models/` (root-owned: `sudo mkdir` + `chown jovyan:root`). See `references/asr_ocr.md`.
+- Perception/utility models (Qwen3-ASR, faster-whisper, RapidOCR, SigLIP2, InsightFace, Qwen3 embedding/reranker, etc.; the movieDB set) live under `/home/share/models/` (root-owned: `sudo mkdir` + `chown jovyan:root`). See `references/asr_ocr.md`.
 - Symlink ComfyUI local model folders to the shared store; avoid copying multi-GB model files into source trees.
 - Never `pip install`, untar, or build into `/nfs/envs` casually: NFS writes measured **~145 MB/s vs ~950 MB/s** on both JuiceFS volumes and do not scale with concurrency, and the volume is shared across hosts. The CephFS `/nfs` on some KSP pods has not been benchmarked, but it is shared too. Install to local disk and move, or accept a slow serialized write. See `references/storage_io_bench.md`.
 - For ComfyUI custom node work, inspect README, requirements, and model-loading code before installing dependencies or downloading models.
@@ -158,7 +158,7 @@ Do not treat a modified `PATH` as equivalent to conda activation.
 - Juscent control scripts use `set -u` and temporarily `set +u` around `conda activate` (conda deactivate hooks can abort on unset `CONDA_BACKUP_*`). Preserve that pattern when editing scripts.
 - JuiceFS `bin/` may be root-owned; creating/deleting files often needs `sudo`; editing existing jovyan-owned scripts may not.
 - **KS3 (`ks3util`)**: always `-f` on overwrite (else it prompts `(y or N)` — downloads hang, uploads skip silently); run in a work dir or `--log-path`; long jobs in tmux with `< /dev/null` and an `EXIT=` marker; verify sizes/md5 after transfer. Mac must use the external endpoint, the cluster needs no `sudo`, never print or pass keys, and `rm`/`mv`/`sync --delete` need the data owner's consent. Details: `references/ks3util.md`.
-- **ASR / OCR**: default host `ssh vscode` (KSP, no ComfyUI; its vLLM usually occupies GPU0–1), env `source /nfs/envs/moviedb-env.sh`. For single-speaker talks use ASR + LLM correction and skip OCR. OCR stays on CPU. ASR uses a GPU only when the card has at least 6 GB free and no busy ComfyUI queue; pin it with `CUDA_VISIBLE_DEVICES`. Exit 0 from Whisper can still be pure hallucination, so honour `ASR_SUSPECT` and spot-check the text. Details: `references/asr_ocr.md`.
+- **ASR / OCR**: default host `ssh vscode` (KSP, no ComfyUI; its vLLM usually occupies GPU0–1). Default engine Qwen3-ASR-1.7B in `/nfs/envs/asr-qwen3` (GPU only, needs wav input, set `language` when known); faster-whisper and OCR use `source /nfs/envs/moviedb-env.sh`. Do not mix the two envs in one shell. For single-speaker talks use ASR + LLM correction and skip OCR. OCR stays on CPU. Whisper uses a GPU only when the card has at least 6 GB free and no busy ComfyUI queue; pin it with `CUDA_VISIBLE_DEVICES`. Exit 0 from Whisper can still be pure hallucination, so honour `ASR_SUSPECT` and spot-check the text. Details: `references/asr_ocr.md`.
 
 ## Workflow
 
