@@ -1,0 +1,63 @@
+README.md
+  s_548a50b1ab5672::t_8b6421b92f1ac1 740,800
+docs/wps365-cli-技术介绍.html
+  s_548a50b1ab5672::t_77eb849e035600 531-533
+skills/wps365-cli/SKILL.md
+  s_548a50b1ab5672::t_e51d9e3f69e60a 27-28,66-68,71,121
+skills/wps365-cli/references/airpage-existing-doc-insertion.md
+  s_548a50b1ab5672::t_c87c4e8e197990 3,13,88,92,111,113-133
+skills/wps365-cli/references/airpage-rich-media.md
+  s_548a50b1ab5672::t_89cc520506e254 137
+skills/wps365-cli/references/airpage-workflows.md
+  s_548a50b1ab5672::t_30f23968420203 26-27,29,31-32,35,38-53,145-148,192-197,241,249,252-255,258-262,266-272
+skills/wps365-cli/references/demos.md
+  s_548a50b1ab5672::t_521efe9c740303 51,54,56-57,417,420-422,425-426,449
+skills/wps365-cli/references/setup-and-troubleshooting.md
+  s_548a50b1ab5672::t_972d1075663633 225-228
+skills/wps365-cli/scripts/_airpage_common.py
+  s_548a50b1ab5672::t_eb749546b70d24 14,32-36,38-52,137-147,231-240,352-407
+skills/wps365-cli/scripts/airpage_export_md.py
+  s_548a50b1ab5672::t_5569019e0a0a8a 7-8,15-17,20,23,25,28-39,42-43,46-47,51-100,102-115,117-232,234-236,238-262,264-265,267-272,274-370,385-389,391-401,403-408,415
+skills/wps365-cli/scripts/airpage_fix_markdown_bold.py
+  s_548a50b1ab5672::t_f230c1f077ffd1 18-21,40,150,177,192,197-198,213,245-246,267,283-284,290,302
+skills/wps365-cli/scripts/airpage_fix_numbered_headings.py
+  s_548a50b1ab5672::t_32b3733d4901ad 30,151,155
+skills/wps365-cli/scripts/airpage_insert_markdown.py
+  s_548a50b1ab5672::t_5b78556f3e12e2 35,38,41,43,134-150,155-157,269,292-298,303-310,320,325,370,402,460
+skills/wps365-cli/scripts/airpage_publish.py
+  s_548a50b1ab5672::t_d35d7fd464b980 8,12,37-41,43,73,75,106-107,116-118
+skills/wps365-cli/scripts/airpage_put.py
+  s_548a50b1ab5672::t_7c4da8e035c57d 6,13-14,18-19,21-22,24,26-28,30-33,35-41,50-51,54,56-60,69-84,86-115,117-119,123
+skills/wps365-cli/scripts/airpage_replace_body.py
+  s_548a50b1ab5672::t_32cc5c405c9db4 1-183
+skills/wps365-cli/scripts/drive_upload.py
+  s_548a50b1ab5672::t_dbeb5acef4c736 6,22,26,58,82-83
+skills/wps365-cli/scripts/markdown_lint.py
+  s_548a50b1ab5672::t_e33b5c8c8b8a78 1-201
+skills/wps365-cli/tests/test_export_md.py
+  s_548a50b1ab5672::t_774afcffbb32d5 1-115
+skills/wps365-cli/tests/test_markdown_lint.py
+  s_548a50b1ab5672::t_cb21e8a99138a7 1-53
+skills/wps365-cli/tests/test_native_title.py
+  s_548a50b1ab5672::t_0466738ec224a4 66
+skills/wps365-cli/tests/test_put_and_common.py
+  s_548a50b1ab5672::t_34d128570880fe 1-110
+skills/wps365-cli/tests/test_replace_body.py
+  s_548a50b1ab5672::t_5ceeb1ae6d1705 1-185
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.2",
+  "base_commit_sha": "ed0ae4e183037f494cb6f64a2c9c98f975f7406d",
+  "prompts": {},
+  "sessions": {
+    "s_548a50b1ab5672": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "38cfec01-6c0c-45f8-9617-d1c88f7b6bc9",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Kevin <kevinchenkai@126.com>"
+    }
+  }
+}
