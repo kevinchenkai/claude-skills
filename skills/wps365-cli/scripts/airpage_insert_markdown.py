@@ -32,14 +32,15 @@ import tempfile
 from pathlib import Path
 
 from _airpage_common import (
-    b64, cli, cloud_path, collect_text, create_blocks, ensure_old_blocks_preserved,
+    b64, cli, cloud_path, collect_text, count_types, create_blocks, ensure_old_blocks_preserved,
     export_attachments, list_numbered_headings, list_numbered_table_cells, markdown_headings,
     markdown_inline_plain, picture_source_keys, read_top, resolve_anchor, restore_numbered_headings,
-    restore_numbered_table_cells, section_append_index, unb64, upload_attachment, write_json,
+    restore_numbered_table_cells, section_append_index, split_markdown, unb64, upload_attachment, write_json,
 )
 from airpage_publish import (  # also enforces the Pillow dependency
-    Image, count_types, patch_picture_blocks, resolve_local_asset, split_markdown,
+    Image, patch_picture_blocks, resolve_local_asset,
 )
+from markdown_lint import require_clean
 
 
 _LEADING_NUMBER_RE = re.compile(r"^\d+(?:\.\d+)*[.)]?\s*")
@@ -130,10 +131,30 @@ def _same_text(expected, actual):
     return expected == actual
 
 
+def _heading_runs(block):
+    """Heading children without bold, adjacent equal runs merged: create may drop heading bold."""
+    runs = []
+    for item in block.get("content") or []:
+        item = {key: value for key, value in item.items() if key != "id"}
+        attrs = {key: value for key, value in (item.pop("attrs", None) or {}).items() if key != "bold"}
+        if attrs:
+            item["attrs"] = attrs
+        previous = runs[-1] if runs else None
+        if (previous and item.get("type") == previous.get("type") == "text"
+                and item.get("attrs") == previous.get("attrs")):
+            previous["content"] = previous.get("content", "") + item.get("content", "")
+        else:
+            runs.append(item)
+    return runs
+
+
 def same_inserted_block(expected, actual):
     """Compare converted blocks with readback, which adds IDs and default attributes."""
     if expected.get("type") != actual.get("type"):
         return False
+    if expected.get("type") == "heading":
+        expected = {**expected, "content": _heading_runs(expected)}
+        actual = {**actual, "content": _heading_runs(actual)}
     attrs = expected.get("attrs") or {}
     actual_attrs = actual.get("attrs") or {}
     if not all(_same_attr(expected.get("type"), key, value, actual_attrs.get(key)) for key, value in attrs.items()):
@@ -245,7 +266,7 @@ def resume_insert(file_id, state, pending_path, assets):
     return attachment_ids
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description="向已有 WPS 智能文档插入一段 Markdown（可含本地图片）；默认只预检")
     parser.add_argument("drive_id")
     parser.add_argument("file_id", help="AirPage file id，不是短链码")
@@ -268,12 +289,25 @@ def main():
     parser.add_argument("--state-dir", type=Path, default=Path.home() / ".cache/wps365-cli/markdown-insert",
                         help="本机续跑记录目录；重跑时须使用同一目录")
     parser.add_argument("--operation-id", default="", help="确需再次插入相同内容时，显式指定一个新操作 ID")
-    args = parser.parse_args()
-    mode, anchor = parse_position(parser, args)
+    parser.add_argument("--allow-suspicious", action="store_true",
+                        help="源稿有会变样的写法时仍然写入（默认拒绝，见 markdown_lint.py）")
+    return parser
+
+
+def state_dir_for(args):
+    """Per-document journal directory, shared with airpage_replace_body.py."""
     target_key = hashlib.sha256(json.dumps([args.drive_id, args.file_id]).encode()).hexdigest()
     target_dir = args.state_dir.expanduser() / target_key
     if args.apply:
         target_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return target_dir
+
+
+def main():
+    parser = build_parser()
+    args = parser.parse_args()
+    mode, anchor = parse_position(parser, args)
+    target_dir = state_dir_for(args)
     lock_path = target_dir / "lock"
     lock_context = lock_path.open("a") if args.apply else nullcontext()
     with lock_context as lock:
@@ -283,10 +317,12 @@ def main():
 
 
 def run(args, mode, anchor, target_dir):
+    """Preview or apply one insertion; returns the plan (preview) or the verified result."""
     md_path = Path(args.markdown).expanduser().resolve()
     markdown = md_path.read_text(encoding="utf-8")
     if not markdown.strip():
         raise SystemExit("Markdown 为空")
+    require_clean(markdown, args.allow_suspicious)
     asset_root = Path(args.asset_root).expanduser().resolve() if args.asset_root else md_path.parent
 
     path = cloud_path(args.drive_id, args.file_id)
@@ -331,7 +367,7 @@ def run(args, mode, anchor, target_dir):
         if args.apply:
             write_json(args.result, {**result, "already_completed": True})
         print(json.dumps({**result, "already_completed": True}, ensure_ascii=False, indent=2))
-        return
+        return {**result, "already_completed": True}
     if state is None:
         clashes = existing_heading_clashes(before, markdown)
         if clashes and not args.allow_duplicate_heading:
@@ -363,7 +399,7 @@ def run(args, mode, anchor, target_dir):
     }
     print(json.dumps(plan, ensure_ascii=False, indent=2))
     if not args.apply:
-        return
+        return plan
 
     backup = Path(args.backup_dir).expanduser().resolve() if args.backup_dir else None
     if backup and state is None:
@@ -421,6 +457,7 @@ def run(args, mode, anchor, target_dir):
     save_state(receipt, result)
     pending_path.unlink()
     print(json.dumps(result, ensure_ascii=False, indent=2))
+    return result
 
 
 if __name__ == "__main__":

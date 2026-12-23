@@ -1,6 +1,6 @@
 # 已有 AirPage 安全增量插入协议
 
-只在向一份**已有**智能文档追加原生图片、`WPSDocument` 引用或一段 Markdown 章节时读取。新建富媒体报告走
+只在向一份**已有**智能文档追加原生图片、`WPSDocument` 引用、一段 Markdown 章节，或替换整章整篇时读取。新建富媒体报告走
 `airpage_publish.py`；替换已有正文块走 `airpage-block-editing.md`。
 
 ## 授权与目标确认
@@ -10,7 +10,7 @@
 - 短链先经 `/v7/links/{link_id}/meta` 解析，`drive_id` 与 `file_id` 必须成对使用。
 - 写前调用 `drive file-path get`，把真实云端路径放进预检结果；路径不符就停止。
 
-两个脚本都**默认只预检**，只有显式 `--apply` 才产生云端写入：
+这几个脚本都**默认只预检**，只有显式 `--apply` 才产生云端写入：
 
 ```bash
 python3 scripts/airpage_insert_images.py <drive-id> <file-id> ./figure.png \
@@ -85,11 +85,11 @@ python3 scripts/airpage_insert_markdown.py <drive-id> <file-id> ./section.md \
 - 写前要求图片附件闭合；有孤立附件时停止，先按上文的图片恢复规则处理；
 - 上传和分块写入期间：原有附件必须一直都在，且不能出现原有和本次上传以外的附件；本次上传的图片在所属分块写入前
   不会出现在导出列表里（见上文 12-01 实测），这是正常的；
-- 在围栏代码块外按 H2 切分，每段不超过 17.5KB。单节超限时在代码块之外拆节；编号标题在写入前写回文字；
+- 在围栏代码块外按 H2 切分，每段不超过 17.5KB；单节超限时自动改按下级标题、再按空行切。编号标题在写入前写回文字；
 - 每次附件上传和分块插入前把计划写入本机续跑记录；插入后回读锚点、原有块和新块；
 - 写后要求：去掉新块后原有顶层块逐项不变；新块里 picture、table、codeBlock、heading 数与 convert 结果一致；
   附件集合只增加本次上传的；插入的标题和表格单元格不带自动编号。
-- 回读比对新块时，容忍服务端在 create 时做的三种改写（2026-12-01 实测）：有序列表的 `listAttrs.id` 重新分配并补上
+- 回读比对新块时，容忍服务端在 create 时做的几种改写（2026-12 实测）：标题里的加粗可能被去掉；有序列表的 `listAttrs.id` 重新分配并补上
   `styleFormat`；picture 的 `renderWidth/renderHeight` 存成不取整的小数（416 → 416.47）；代码块里 convert 生成的
   不换行空格（NBSP）存成普通空格。其余字段仍逐项比对。
 
@@ -108,12 +108,29 @@ python3 scripts/airpage_insert_markdown.py <drive-id> <file-id> ./section.md \
 代码块时也会误判「无法确认在途分块」；已修复。修复后在测试文档上插入一节（2 张图、编号标题、编号单元格、有序列表、
 对齐代码块）通过全部校验。
 
-### 整篇重写但保留链接
+## 替换整篇或一章，保留链接
 
-正文要大改（例如换了机器、整章重写）又不想换链接时：用 `--append --allow-duplicate-heading` 把新正文整篇追加到末尾，
-等脚本校验通过后，先按块 id 确认 `[1, 旧正文末尾)` 正好是旧正文、后面正好是新插入的块（结果里的
-`inserted_block_ids`），且旧正文没有评论锚点（rangeMark），再一次删除 `startIndex=1, endIndex=旧块数`。
-index 0 是原生标题，不要删。2026-12-01 用这个办法把一篇 204 块、8 张图的报告整篇换成新版本。
+内容要大改（换了机器、整章重写）又不想换链接时用。不要自己写「先删后插」的脚本。
+
+```bash
+# 换掉一章：从该标题到下一个同级或更高级标题之前；新 Markdown 必须以同级标题开头
+python3 scripts/airpage_replace_body.py <drive-id> <file-id> ./chapter.md \
+  --section "三、知识库" --expect-path "router / 报告.otl"
+# 换掉标题栏以外的全部正文
+python3 scripts/airpage_replace_body.py <drive-id> <file-id> ./report.md --whole
+```
+
+默认只预检，会列出要删的块数、首尾文字、类型计数和新内容的计数；核对后加 `--apply --backup-dir DIR`。
+
+- **先插后删**：新内容先写在旧内容后面（走上面同一套插入、校验和续跑记录），回读确认旧块一个没变、新块完整，
+  才一次删掉旧区间，再核对最终顺序和附件。
+- 中途失败时旧内容还在，可能出现新旧并存；用**相同的 Markdown 和参数**重跑会接着做完，不会重复插入。
+- 有人同时改了正文就停，不删任何东西。
+- 旧内容带评论锚点（rangeMark）时拒绝执行，删掉会让批注脱锚。
+- 新内容的图片比旧内容少时要显式加 `--allow-fewer-pictures`，避免误删配图。
+
+2026-12-23 在测试文档上依次替换一章（换图、带编号标题和表格）和整篇，回读与导出均正确；
+单元测试覆盖了在插入、删除的前后各处中断再重跑。
 
 ## 原生 WPSDocument 引用
 

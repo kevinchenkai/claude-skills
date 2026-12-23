@@ -48,16 +48,13 @@ wps365-cli drive file search --type all --keyword "研学" --page-size 5 -o json
 ```
 
 ```bash
-wps365-cli drive file-content get <drive-id> <file-id> --format markdown -o json --jq '.data.markdown'
+python3 scripts/airpage_export_md.py <file-id> -o ./美国研学笔记-2025.md
 ```
 
-🔴 **含表格的文档会缺表**。实测那份治理报告有 2 个表格，导出的 .md 里
-一个 `|---|` 都没有。所以：
+脚本会逐字符核对正文、逐个核对链接，不一致就不写文件。图片只留占位；要带图的完整交付用 docx（Demo 3）。
 
-- 只是想读内容 → .md 够用；
-- **要完整交付 → 让它同时给 docx**（Demo 3），或说明「表格以原文为准」。
-
-skill 遇到含表文档会主动提醒你这件事。
+只是想快速看一眼内容，可以用 `drive file-content get <drive-id> <file-id> --format markdown`，
+但它会**整表丢失**，不能拿来当导出产物。
 
 ---
 
@@ -417,17 +414,16 @@ python3 scripts/airpage_fix_numbered_headings.py <drive-id> <file-id> --from-mar
 服务整体做了搬迁，请你整体更新这个智能文档：<链接>
 ```
 
-先按新环境重新核实并写好整篇新 Markdown（含新配图），确认云端没有评论锚点、也没人改过正文后：
+先按新环境重新核实并写好整篇新 Markdown（含新配图），再预检、执行：
 
 ```bash
-# 1) 整篇追加到末尾，脚本校验新块与附件闭合
-python3 scripts/airpage_insert_markdown.py <drive-id> <file-id> ./doc.md --append \
-  --allow-duplicate-heading --expect-path "router / <报告名>.otl" --apply --backup-dir DIR --result DIR/result.json
-# 2) 按块 id 确认 [1, 旧块数) 是旧正文、其后正好是 result.json 的 inserted_block_ids，再一次删除旧正文
+python3 scripts/airpage_replace_body.py <drive-id> <file-id> ./doc.md --whole \
+  --expect-path "router / <报告名>.otl"
+# 核对要删的块数和新内容计数后，加 --apply --backup-dir DIR
 ```
 
-细节见 [整篇重写但保留链接](airpage-existing-doc-insertion.md#整篇重写但保留链接)。2026-12-01 用它把一篇
-204 块、8 张图的技术报告整篇换成新机器上的实测版本（4 张图重画、4 张沿用）。
+只换一章用 `--section "章节标题"`。脚本先插后删，中途失败旧内容还在，相同参数重跑会接着做。
+细节见 [替换整篇或一章](airpage-existing-doc-insertion.md#替换整篇或一章保留链接)。
 
 ---
 
@@ -450,7 +446,7 @@ python3 scripts/airpage_insert_markdown.py <drive-id> <file-id> ./doc.md --appen
 | 添加原生参考文档 | 「把这些链接加入 <文档> 的参考文档，已有的跳过」 |
 | 给已有文档补一节 | 「在 <文档> 的 <章节> 末尾补一节：……（链接不要变）」 |
 | 修目录编号 | 「<文档> 的目录编号乱了，调整好」 |
-| 整篇更新但保留链接 | 「服务搬迁了，整体更新这个文档：<链接>」 |
+| 整篇或整章更新但保留链接 | 「把 <文档> 的 <章节> 换成这份新内容，链接不要变」 |
 | 列团队文档库 | 「我能访问哪些团队文档库？」 |
 
 **要它先给方案**：加一句「先给我方案，确认之后再执行」。

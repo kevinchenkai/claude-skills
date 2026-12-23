@@ -737,7 +737,7 @@ Codex 负责创意、prompt、GPU 出片和技术验收；最终创意签收由 
 >
 > 🔴 查端点和必填字段**优先查本机 spec**（`wps365-cli spec status` 看路径），
 > 它与本机二进制版本严格对应；官方 wiki 讲概念和流程，不保证与本机版本一致。
-> 本机已升级到 **v0.3.4**（2026-09-01）。v0.3.2 加了 `--timeout` / `WPS365_TIMEOUT` /
+> 本机已升级到 **v0.3.6**（2026-10-20）。v0.3.2 加了 `--timeout` / `WPS365_TIMEOUT` /
 > `config set timeout`（默认 30s）；v0.3.3 起新增 `airpage` / `airsheet` / `drive doclib`
 > 精装命令（`airpage block get` 读块不用再手写 base64；但 `block create` 只收**一段纯文本**，
 > 灌 Markdown 仍走 `airpage_put.py`）。
@@ -797,6 +797,7 @@ Codex 负责创意、prompt、GPU 出片和技术验收；最终创意签收由 
 | **判鉴权用 `user me`，不是 `auth status`** | access token 只有 2 小时，`auth status` 天天显示 `expired`；但 refresh token 一年有效且会自动续期 —— 照 status 判会天天误报要重新登录 |
 | **`search` 是全公司跨盘的** | 实测一次 20 条命中横跨 8 个 drive；`file_id` 必须和它自己的 `drive_id` 成对往下传 |
 | **报「文件不存在」先怀疑 drive_id** | 盘搞错时报的是 `400008009 文件不存在`，**看着像文件被删了** |
+| 🔴 **有些 Markdown 写进去会变样** | 成对的 `$` 变公式、`1~2 到 3~4` 变删除线、`**“引号”**` 留下星号、`List<String>` 丢掉尖括号 —— 写入脚本会先用 `markdown_lint.py` 检查，命中就停 |
 | **markdown 抽取会静默丢表格** | 拿它核对插入结果会误判成失败，然后重复插入插出重复内容 —— 验内容要用 `blocks` 查询或 `export_to_json` |
 | 🔴 **`batch-copy` 从共享盘往外复制静默失败** | 返回 `code:0`+`task_id`，但文件根本不出现；从自己盘内复制则立刻成功 —— 共享盘跨盘复制改用 `scripts/airpage_copy.py` |
 | **跨盘同步文档不能只复制 blocks 或用 markdown 中转** | markdown 会丢表格和图片；只复制 blocks 又会留下图片空壳。`airpage_copy.py` 会重传附件、重绑 `sourceKey`、验结构与图片像素，失败清理半成品；批注、历史和分享权限不继承 |

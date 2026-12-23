@@ -63,7 +63,7 @@ class NativeTitleTest(unittest.TestCase):
 
     def test_put_cli_rejects_nonzero_business_code_even_with_exit_zero(self):
         response = subprocess.CompletedProcess([], 0, '{"code":403,"msg":"denied"}', "")
-        with patch.object(airpage_put.subprocess, "run", return_value=response):
+        with patch.object(common.subprocess, "run", return_value=response):
             with self.assertRaises(SystemExit):
                 airpage_put.cli("api", "post", "/create")
 

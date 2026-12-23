@@ -222,8 +222,10 @@ $WPS airpage create --drive-id <drive_id> --parent-id <folder_id> --name "标题
 AirPage 脚本的认证、请求、短链解析和块遍历共用 `scripts/_airpage_common.py`。新增脚本应优先复用公共 helper，不复制 token 读取、HTTP 错误处理或附件解析逻辑。
 
 `upload_attachment()` 的统一签名是 `(file_id, path, upload_name)`。历史上曾出现参数顺序相反的同名实现，
-会让文件名与内容静默对调且仍返回 `code:0`；不要重新引入副本。`airpage_put.py` 和
-`drive_upload.py` 则刻意保留各自示例式 `cli()` 与 `sys.exit` 语义，不应机械改成公共 CLI helper。
+会让文件名与内容静默对调且仍返回 `code:0`；不要重新引入副本。`airpage_put.py` 的 `cli()` 只是公共 `cli()`
+外包一层 `sys.exit`；`drive_upload.py` 保留自己的单文件示例。请求体超过 60KB 时公共 `cli()` 自动改用 `--file`，
+否则会报 `Argument list too long`。`airpage_publish.py` 里转出的 `split_markdown`、`count_types`、`source_keys` 等名字
+有仓库外脚本在用，不要删。
 原生标题协议只实现于公共 `document_title()` / `set_native_title()`；`airpage_put.py` 通过 `cli_call=cli`
 复用它并保留自己的错误退出语义。标题更新返回成功但回读不匹配时，三个创建入口都必须失败。
 

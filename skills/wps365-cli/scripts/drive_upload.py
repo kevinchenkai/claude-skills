@@ -3,7 +3,7 @@
 
 用法:
     python3 drive_upload.py <drive-id> <parent-folder-id> <本地文件> [--name 云上文件名]
-                            [--on-name-conflict rename|fail|overwrite|replace]
+                            [--on-name-conflict rename|overwrite]
 
 CLI 没有 upload 精装命令（v0.3.4 实测仍无），必须手写三步协议。这里把三步和校验固化：
   1. request_upload  → 拿 upload_id + store_request.url
@@ -19,10 +19,11 @@ CLI 没有 upload 精装命令（v0.3.4 实测仍无），必须手写三步协�
    但上传端点实测拒绝它们（同样报 400000004）——同一个枚举在不同端点上可用值不同。
 """
 import argparse, hashlib, json, os, subprocess, sys
+from _airpage_common import cli_binary
 
 
 def cli(*args):
-    r = subprocess.run(["wps365-cli", *args], capture_output=True, text=True)
+    r = subprocess.run([cli_binary(), *args], capture_output=True, text=True)
     try:
         d = json.loads(r.stdout)
     except json.JSONDecodeError:
@@ -54,7 +55,7 @@ def main():
     d = cli("api", "post", f"/v7/drives/{a.drive}/files/{a.parent}/request_upload",
             "--token-type", "delegated", "--data", json.dumps(body, ensure_ascii=False), "-o", "json")["data"]
 
-    token = subprocess.run(["wps365-cli", "auth", "token"], capture_output=True, text=True).stdout.strip()
+    token = subprocess.run([cli_binary(), "auth", "token"], capture_output=True, text=True).stdout.strip()
     put = subprocess.run(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
                           "-X", d["store_request"]["method"], "--data-binary", "@" + a.path,
                           "-H", f"Authorization: Bearer {token}", d["store_request"]["url"]],
@@ -78,4 +79,5 @@ def main():
         sys.exit("❌ 完整性校验未通过，请人工核对")
 
 
-main()
+if __name__ == "__main__":
+    main()

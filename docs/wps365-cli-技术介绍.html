@@ -528,10 +528,9 @@ wps365-cli drive file-content get &lt;drive&gt; &lt;file&gt; --format markdown -
 
       <h3><code>scripts/airpage_put.py</code></h3>
       <p>把建档 → convert → insert → <b>用 blocks 验收</b>串成一条。挡 <code>.otl</code> 后缀、静默重名、验收丢表。</p>
-<pre>def cli(*args):
-    r = subprocess.run(["wps365-cli", *args], capture_output=True, text=True)
-    # 退出码 0 但 stdout 不是 JSON → 当失败（错命令名会打印帮助）
-    return json.loads(r.stdout)
+<pre># cli()：退出码 0 但 stdout 不是 JSON → 当失败（错命令名会打印帮助）
+# 请求体超过 60KB 自动改用 --file，避免 Argument list too long
+# 建档前先跑 markdown_lint.py，会变样的写法直接拒绝；长文按标题分段
 
 name = title if title.endswith(".otl") else title + ".otl"
 # POST /v7/airpage/files

@@ -23,28 +23,34 @@ python3 scripts/airpage_put.py <folder_id> "文档标题" /abs/path/content.md \
 文档名称必须带 `.otl`。接口按最后一个 `.` 判断扩展名，所以 `00.报告` 这类带编号点号的名称也要
 显式补成 `00.报告.otl`；`drive file create --file-type otl` 不能替代 AirPage 创建接口。
 
-### 🔴 同一行出现两个 `$`，文字会被当公式吞掉
+正文按标题分段转换和写入，单段上限 17.5KB；单个代码块、表格或列表超过上限时要先拆源稿。
+正文写入前失败会删掉本次空文档；写到一半失败则保留文档并给出 file_id 和链接，先核对，不要直接重跑。
 
-`blocks/convert` 把成对的 `$...$` 当 LaTeX 行内公式，**两个 `$` 之间的文字连同 `$` 一起消失**，
-只留下一个 `latex` 块。价格、金额类正文最容易中招。2026-10-20 在 CLI v0.3.6 用 convert 逐种验证：
+### 写入前检查 Markdown
 
-| 写法 | 结果 |
-|---|---|
-| `价格 $0.042 / 百万` | 同一行只有一个 `$`，原样保留 |
-| `约 $0.000084；一百万次约 $84` | **丢字**：只剩「约 84」，并多出 1 个 `latex` 块 |
-| `约 \$0.000084；一百万次约 \$84` | **转义无效**，同样被吞，别指望 `\$` |
-| `约 ＄0.000084；一百万次约 ＄84`（全角） | 完整保留，为纯文本 |
-| ``约 `$0.000084`；一百万次约 `$84` `` | 完整保留，保持半角 `$`，但显示为行内代码样式 |
-
-处理：创建前扫描源文件，同一行 `$` 多于 1 个就改写（金额优先用全角 `＄`，需要保留半角字符时用反引号）：
+`blocks/convert` 会悄悄改掉一些写法。`airpage_put` / `airpage_publish` / `airpage_insert_markdown` /
+`airpage_replace_body` 写云端前都会先跑检查，命中就停；也可以单独跑：
 
 ```bash
-awk -F'$' 'NF>2 {print FILENAME":"NR": "$0}' /abs/path/content.md   # 无输出 = 无风险
+python3 scripts/markdown_lint.py /abs/path/content.md
 ```
 
-🔴 **事后验收抓不到它。** 2026-09-19 实测一篇含两行价格的文档，`airpage_export_md.py` 报
-`完整性 411/411 片段命中`、表格与标题数全部一致，丢字仍然发生，是逐字符比对才发现的。
-`airpage_publish.py` 输出的 `block_types` 里若出现源文件本不含公式的 `latex`，就是这个问题。
+2026-12-23 用 convert（CLI v0.3.6）逐条实测：
+
+| 写法 | 变成什么 | 改法 |
+|---|---|---|
+| `约 $1；约 $2` | 中间的文字变成公式样式 | 全角 `＄`，或反引号；`\$` 转义**无效** |
+| `约 1~2 到 3~4 天` | `2 到 3` 变成删除线 | 全角 `～`，或 `\~` |
+| `**“引号”**的`、`**可行。**后续` | 不加粗，留下星号 | 标点移到 `**` 外，或外侧加空格 |
+| `List<String>`、`<repo>` | 尖括号部分被当 HTML 删掉 | 反引号，或 `\<` |
+| `__init__` | 加粗的 `init` | 反引号 |
+| 开头的 front matter | 分割线加标题 | 删掉 |
+| `[^1]: 注释` | 指向错误地址的链接 | 改成括号说明 |
+
+检查器只报会变样的写法，正常公式 `$E=mc^2$`、`~~删除线~~` 不报。它不检查编号标题，那个由脚本自动写回。
+
+更正：成对 `$` 之间的文字**没有丢**，在 `latex` 节点的 `latexStr` 里；emoji 也没有丢，是独立的 `emoji` 节点。
+本文件 2026-10-20 曾记成「文字一起消失」，真正丢掉它们的是当时的导出脚本，2026-12-23 已修。
 
 ### 原生标题必须自动补齐
 
@@ -136,6 +142,10 @@ python3 scripts/airpage_insert_markdown.py <drive_id> <file_id> /abs/path/sectio
 python3 scripts/airpage_insert_markdown.py <drive_id> <file_id> /abs/path/section.md \
   --section-end "三、知识库" --apply --backup-dir /tmp/wps-insert
 
+# 换掉整章或整篇，文档链接不变
+python3 scripts/airpage_replace_body.py <drive_id> <file_id> /abs/path/chapter.md --section "三、知识库"
+python3 scripts/airpage_replace_body.py <drive_id> <file_id> /abs/path/report.md --whole
+
 # 目录错乱：自动编号标题改成普通标题，编号写回文字
 python3 scripts/airpage_fix_numbered_headings.py <drive_id> <file_id> --from-markdown /abs/path/report.md
 ```
@@ -178,6 +188,12 @@ AirPage v2 常见字段使用 `snake_case`，正文子块可能在 `doc_children
 | 自动编号标题 | `attrs.listAttrs`（`type: 2`） | `heading.attributes.ordered`（如 `{"format": "dot_suffix", "style": "arabic_num"}`） |
 | 原生标题栏 | 顶层第 0 个块（受保护） | `doc.title`，独立于正文 `children` |
 | 块 id | `id` | `block_id` |
+
+v1 的 emoji 是原字符（`attrs.emoji: "💣"`），v2 是英文名（`"bomb"`）；链接地址两边都叫 `href`；
+公式源码在 v1 的 `attrs.latexStr`；引用文档 v1 是 `WPSDocument`，v2 是 `wps_document`。
+
+顶层序号也差一位：v1 的第 0 块是标题栏，v2 的 `children` 不含标题栏。用 v2 的 `airpage block delete --start-index`
+时要用 v1 序号减 1，直接照抄会删掉后面那一块。仓库脚本统一用 v1 序号，见 `_airpage_common.delete_range()`。
 
 低层 v1 `blocks` 是 POST 且返回 base64；`blocks/batch_get` 请求字段为复数 `blockIds`，结果在
 `data.results`。解码管道失败只证明读法有问题，不能据此重插正文。
@@ -222,7 +238,7 @@ unzip -t /abs/path/output.docx
 源文档 7 表（44 单元格）导出后剩 0 表、25 标题剩 13，而 `is_partly_exported` 仍是
 `false`。该字段只说明服务端没报错，不证明内容完整。
 
-改用脚本，从 `airpage block get` 的块树重建：
+改用脚本，从 v1 块树重建：
 
 ```bash
 python3 scripts/airpage_export_md.py <file_id> -o /abs/path/out.md
@@ -230,25 +246,30 @@ python3 scripts/airpage_export_md.py <file_id> -o out.md --front-matter  # 写�
 python3 scripts/airpage_export_md.py <file_id> --stdout                  # 只看不写
 ```
 
-脚本每次都会打印三行验收信息，**必须读**：
+脚本每次都会打印验收信息，**必须读**：
 
 ```
-块统计: 表格 7 / 标题 26
-完整性: 218/218 片段命中
-校验自证: 通过（能检出人为删除）
+块统计: 表格 6 / 标题 47 / 图片 10 / 引用文档 29
+完整性: 逐字符一致（源 18773 字符，链接 57 个）
+校验自证: 通过（抽掉任一段都能检出）
+⚠️ 只留占位、内容未导出: picture(图片只留占位) ×10
 ```
 
-- **完整性**：源块树里每个 `attributes.content` 片段是否出现在产物中。不足即非 0 退出、不写文件。
-- **校验自证**：故意抽走最长的一段，检查器必须能报出来。报不出说明校验器本身失效——
-  一个只会报「全部命中」的检查比没有更糟，此时结果不可信，脚本同样拒绝写出。
-- **未覆盖块告警**：遇到没实现的块类型会列出来，不静默丢弃。图片二进制不随块树返回，
-  会写成 `<!-- 图片未导出: name -->` 占位并计入告警；需要图片时走 DOCX 导出（第 6 节）。
+- **完整性**：独立遍历源块树，把全部文字、emoji、公式、引用文档名和图注与产物逐字符比对，链接地址另外逐个核对。
+  不一致即非 0 退出、不写文件。
+- **校验自证**：抽掉最短和最长的一段，检查器都必须报错，否则结果不可信，同样拒绝写出。
+- **只留占位**：图片写成 `<!-- 图片未导出: ID -->`（图注保留）；没见过的节点写成 `<!-- 未导出: 类型 -->`。
+  需要图片时走 DOCX 导出（第 6 节）。
 
 `--allow-loss` 把上述硬失败降级成告警。只在明确接受有损导出时使用，并在交付说明里写清缺了什么。
 
-已在真实文档上验证覆盖的块类型：`paragraph`、`heading`、`table`、`blockquote`、
-`code_block`、`horizontal_rule`，以及行内 bold / italic / code / strikethrough / link。
-表格单元格内的多段会压成一行并转义 `|`（Markdown 表格语法不支持单元格内换行）。
+覆盖范围：标题（含自动编号）、段落、嵌套/有序/任务列表、引用、高亮块、表格、代码块（含语言）、分割线、图片列，
+以及行内加粗、斜体、删除线、代码、链接、emoji、公式、引用文档。单元格内的多段用 `<br>` 连接。
+字号、颜色、下划线、对齐等 Markdown 没有的样式不保留。
+
+🔴 **2026-12-23 之前导出的 .md 可能缺内容**：旧版会漏掉引用文档、链接地址、emoji、公式、列表层级和标题自动编号，
+却仍报「全部命中」（旧检查跳过 10 字以下的片段，长片段只比前 24 字）。含这些内容的旧产物应重新导出。
+新版在 70 篇真实文档（21 种节点）上逐字符一致，并抽 32 篇把产物再 convert 回去核对过。
 
 导出后若要入库到有行文约定的仓库，记得跑该仓库自己的格式化脚本（例如
 `VLA/tools/fixmd.py`、`tighten.py`），不要假设导出结果已符合目标仓库风格。

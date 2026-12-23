@@ -5,10 +5,11 @@ Usage:
     python3 airpage_publish.py <parent-folder-id> <title> <report.md>
         [--drive 6lABZaR] [--asset-root DIR]
         [--on-name-conflict fail|rename] [--result result.json]
-        [--keep-auto-numbering]
+        [--keep-auto-numbering] [--allow-suspicious]
 
 Requires Pillow (pip install Pillow) — the only third-party dependency.
 
+The source is linted first (see markdown_lint.py); nothing is created if it fails.
 The script converts long Markdown in H2-sized chunks, uploads each unique local
 image as an AirPage attachment, binds picture.attrs.sourceKey, inserts blocks,
 and validates the resulting structure. Headings such as "## 3. 标题" / "### 2.1 标题"
@@ -21,10 +22,8 @@ deleted if publishing fails.
 from __future__ import annotations
 
 import argparse
-import base64
 import hashlib
 import json
-import re
 import sys
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -35,54 +34,13 @@ except ImportError:  # 唯一的第三方依赖：读图片原始宽高用
     sys.exit("需要 Pillow：pip install Pillow（仅本脚本用到，用于读取图片宽高）")
 
 # 附件上传三步协议与 CLI 调用统一走公共模块，避免同名不同签名的实现漂移。
-from _airpage_common import (
-    cli, document_title, list_numbered_headings, list_numbered_table_cells, markdown_lines_outside_fences,
-    restore_numbered_headings, restore_numbered_table_cells, set_native_title, upload_attachment,
+# CHUNK_LIMIT / count_types / split_markdown 也从这里转出，仓库外的脚本在用这些名字。
+from _airpage_common import (  # noqa: F401
+    CHUNK_LIMIT, b64, cli, count_types, document_title, list_numbered_headings, list_numbered_table_cells,
+    picture_source_keys as source_keys, restore_numbered_headings, restore_numbered_table_cells,
+    set_native_title, split_markdown, unb64, upload_attachment, walk,
 )
-
-
-CHUNK_LIMIT = 17_500
-
-
-
-
-def b64(value):
-    return base64.b64encode(
-        json.dumps(value, ensure_ascii=False).encode("utf-8")
-    ).decode("ascii")
-
-
-def unb64(value):
-    return json.loads(base64.b64decode(value))
-
-
-def split_markdown(content, limit=CHUNK_LIMIT):
-    lines = content.splitlines(keepends=True)
-    starts = [0]
-    starts.extend(index for index, line in markdown_lines_outside_fences(lines)
-                  if index and re.match(r"^ {0,3}##(?:[ \t]|[\r\n]|$)", line))
-    boundaries = starts + [len(lines)]
-    chunks = []
-    current = ""
-    for start, end in zip(boundaries, boundaries[1:]):
-        section = "".join(lines[start:end])
-        candidate = current + section
-        if current and len(candidate.encode("utf-8")) > limit:
-            chunks.append(current)
-            current = section
-        else:
-            current = candidate
-    if current:
-        chunks.append(current)
-    oversized = [len(chunk.encode("utf-8")) for chunk in chunks if len(chunk.encode("utf-8")) > limit]
-    if oversized:
-        raise RuntimeError(
-            f"one H2 section exceeds the {limit}-byte conversion limit: {oversized}; "
-            "split the source Markdown at a safe heading boundary"
-        )
-    return chunks
-
-
+from markdown_lint import require_clean
 
 
 def resolve_local_asset(uri, root):
@@ -100,27 +58,6 @@ def resolve_local_asset(uri, root):
         raise FileNotFoundError(f"image referenced by Markdown does not exist: {uri} -> {path}")
     return path
 
-def walk(value, visitor):
-    if isinstance(value, dict):
-        visitor(value)
-        for child in value.values():
-            walk(child, visitor)
-    elif isinstance(value, list):
-        for child in value:
-            walk(child, visitor)
-
-
-def count_types(value):
-    counts = {}
-
-    def visitor(item):
-        kind = item.get("type")
-        if kind:
-            counts[kind] = counts.get(kind, 0) + 1
-
-    walk(value, visitor)
-    return counts
-
 
 def patch_picture_blocks(blocks, converted_attachments, uploaded, dimensions):
     block_to_uri = {}
@@ -133,11 +70,9 @@ def patch_picture_blocks(blocks, converted_attachments, uploaded, dimensions):
         block_to_uri[old_id] = uri
 
     patched = 0
-
-    def visitor(item):
-        nonlocal patched
+    for item in walk(blocks):
         if item.get("type") != "picture" or item.get("id") not in block_to_uri:
-            return
+            continue
         uri = block_to_uri[item["id"]]
         width, height = dimensions[uri]
         scale = min(740 / width, 740 / height, 1.0)
@@ -150,24 +85,9 @@ def patch_picture_blocks(blocks, converted_attachments, uploaded, dimensions):
             "version": 3,
         })
         patched += 1
-
-    walk(blocks, visitor)
     if patched != len(block_to_uri):
         raise RuntimeError(f"patched {patched} pictures but convert declared {len(block_to_uri)}")
     return patched
-
-
-def source_keys(value):
-    found = set()
-
-    def visitor(item):
-        if item.get("type") == "picture":
-            key = item.get("attrs", {}).get("sourceKey")
-            if key:
-                found.add(key)
-
-    walk(value, visitor)
-    return found
 
 
 def main():
@@ -183,6 +103,8 @@ def main():
         "--keep-auto-numbering", action="store_true",
         help="保留 convert 生成的标题和表格单元格自动编号（默认把被吞掉的编号写回文字）",
     )
+    parser.add_argument("--allow-suspicious", action="store_true",
+                        help="源稿有会变样的写法时仍然写入（默认拒绝，见 markdown_lint.py）")
     args = parser.parse_args()
 
     report = Path(args.markdown).resolve()
@@ -191,7 +113,9 @@ def main():
     asset_root = Path(args.asset_root).resolve() if args.asset_root else report.parent
     name = args.title if args.title.endswith(".otl") else args.title + ".otl"
     document_title(name)
-    chunks = split_markdown(report.read_text(encoding="utf-8"))
+    markdown = report.read_text(encoding="utf-8")
+    require_clean(markdown, args.allow_suspicious)
+    chunks = split_markdown(markdown)
 
     file_id = None
     try:

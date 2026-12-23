@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 
 from _airpage_common import (
-    b64, cli, cloud_path, collect_text, is_list_numbered_heading, list_numbered_headings,
+    cloud_path, collect_text, create_blocks, delete_range, is_list_numbered_heading, list_numbered_headings,
     markdown_headings, markdown_inline_plain, plain_heading, read_top, stripped_number_prefix, write_json,
 )
 
@@ -148,15 +148,11 @@ def main():
         i = locate(top, item["id"])
         if i is None or collect_text(top[i]) != item["old"]:
             raise SystemExit(f"目标标题已移动或被改动，停止：{item['old']!r}")
-        cli("api", "post", f"/v7/airpage/{args.file_id}/blocks/create",
-            "--data", json.dumps({"arg": b64({"blockId": "doc", "index": i, "content": [item["block"]]})}),
-            "-o", "json")
+        create_blocks(args.file_id, i, [item["block"]])
         _, top = read_top(args.file_id)
         if collect_text(top[i]) != item["new"] or top[i + 1].get("id") != item["id"]:
             raise SystemExit(f"新标题已创建但位置不符，旧块 {item['id']} 未删除，请人工核对：{item['new']!r}")
-        cli("api", "post", f"/v7/airpage/{args.file_id}/blocks/delete",
-            "--data", json.dumps({"arg": b64({"blockId": "doc", "startIndex": i + 1, "endIndex": i + 2})}),
-            "-o", "json")
+        delete_range(args.file_id, i + 1, i + 2)
         _, top = read_top(args.file_id)
         if locate(top, item["id"]) is not None or collect_text(top[i]) != item["new"]:
             raise SystemExit(f"删除旧标题后回读不符：{item['old']!r}")

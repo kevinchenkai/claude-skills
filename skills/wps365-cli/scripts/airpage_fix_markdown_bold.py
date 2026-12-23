@@ -9,79 +9,20 @@
 from __future__ import annotations
 
 import argparse
-import base64
 import copy
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
+
+from _airpage_common import (
+    collect_text, create_blocks, delete_range, export_attachments, picture_source_keys, read_top, walk,
+)
 
 
 ELIGIBLE_TYPES = {"paragraph", "blockQuote"}
 BOLD_PATTERN = re.compile(r"\*\*(.+?)\*\*", re.DOTALL)
 RANGE_MARK_TYPES = {"rangeMarkBegin", "rangeMarkEnd"}
-
-
-def cli(*args):
-    proc = subprocess.run(["wps365-cli", *args], capture_output=True, text=True)
-    if not proc.stdout.strip():
-        raise RuntimeError(proc.stderr.strip() or "wps365-cli returned no JSON")
-    try:
-        data = json.loads(proc.stdout)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(
-            f"wps365-cli returned non-JSON output for {' '.join(args)}: "
-            f"{proc.stdout[:300]} {proc.stderr[:300]}"
-        ) from exc
-    if data.get("code") not in (0, None):
-        raise RuntimeError(json.dumps(data, ensure_ascii=False))
-    return data
-
-
-def b64(value):
-    return base64.b64encode(
-        json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    ).decode("ascii")
-
-
-def unb64(value):
-    return json.loads(base64.b64decode(value))
-
-
-def read_blocks(file_id):
-    response = cli(
-        "api", "post", f"/v7/airpage/{file_id}/blocks",
-        "--data", json.dumps({"arg": b64({"blockId": "doc"})}),
-        "-o", "json",
-    )
-    decoded = unb64(response["data"]["result"])
-    roots = decoded.get("blocks") or []
-    if len(roots) != 1 or roots[0].get("type") != "doc":
-        raise RuntimeError("unexpected AirPage blocks response: missing single doc root")
-    return decoded, roots[0].get("content") or []
-
-
-def export_attachment_ids(file_id):
-    exported = cli(
-        "api", "post", f"/v7/airpage/{file_id}/export_to_json",
-        "--data", "{}", "-o", "json",
-    )["data"]
-    return {
-        item.get("id")
-        for item in exported.get("attachment_list", [])
-        if item.get("id")
-    }
-
-
-def walk(value):
-    if isinstance(value, dict):
-        yield value
-        for child in value.values():
-            yield from walk(child)
-    elif isinstance(value, list):
-        for child in value:
-            yield from walk(child)
 
 
 def strip_ids(value):
@@ -96,15 +37,7 @@ def canonical(value):
     return json.dumps(strip_ids(value), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def collect_text(value):
-    return "".join(
-        item.get("content", "")
-        for item in walk(value)
-        if item.get("type") == "text" and isinstance(item.get("content"), str)
-    )
-
-
-def count_types(value):
+def count_blocks(value):
     counts = {}
     for item in walk(value):
         kind = item.get("type")
@@ -112,14 +45,6 @@ def count_types(value):
         if kind and kind != "text" and ("id" in item or "content" in item):
             counts[kind] = counts.get(kind, 0) + 1
     return counts
-
-
-def picture_source_keys(value):
-    return {
-        item.get("attrs", {}).get("sourceKey")
-        for item in walk(value)
-        if item.get("type") == "picture" and item.get("attrs", {}).get("sourceKey")
-    }
 
 
 def bold_text_nodes(value):
@@ -222,7 +147,7 @@ def plan_changes(top, resume_partial=False):
             raise RuntimeError(f"第 {index} 个块转换后仍有 ** 标记")
         if collect_text(block).replace("**", "") != collect_text(replacement):
             raise RuntimeError(f"第 {index} 个块转换前后语义文本不一致")
-        if count_types(block) != count_types(replacement):
+        if count_blocks(block) != count_blocks(replacement):
             raise RuntimeError(f"第 {index} 个块转换前后结构类型不一致")
         expected[index] = replacement
         if resume_partial and index > 0 and canonical(top[index - 1]) == canonical(replacement):
@@ -248,24 +173,8 @@ def find_index(top, block_id):
     return matches[0]
 
 
-def create_block(file_id, index, replacement):
-    payload = {"blockId": "doc", "index": index, "content": [strip_ids(replacement)]}
-    cli(
-        "api", "post", f"/v7/airpage/{file_id}/blocks/create",
-        "--data", json.dumps({"arg": b64(payload)}), "-o", "json",
-    )
-
-
-def delete_range(file_id, start, end):
-    payload = {"blockId": "doc", "startIndex": start, "endIndex": end}
-    cli(
-        "api", "post", f"/v7/airpage/{file_id}/blocks/delete",
-        "--data", json.dumps({"arg": b64(payload)}), "-o", "json",
-    )
-
-
 def apply_plan(file_id, plan, resume_partial=False):
-    _, top = read_blocks(file_id)
+    _, top = read_top(file_id)
     index = find_index(top, plan["block_id"])
     current = top[index]
     if canonical(current) != canonical(plan["before"]):
@@ -280,13 +189,13 @@ def apply_plan(file_id, plan, resume_partial=False):
                 "可能是上次创建成功但删除失败。确认后用 --resume-partial --apply 清理旧块"
             )
         delete_range(file_id, index, index + 1)
-        _, verified = read_blocks(file_id)
+        _, verified = read_top(file_id)
         if any(block.get("id") == plan["block_id"] for block in verified):
             raise RuntimeError(f"恢复删除后旧块 {plan['block_id']} 仍存在")
         return "resumed"
 
-    create_block(file_id, index, plan["replacement"])
-    _, inserted = read_blocks(file_id)
+    create_blocks(file_id, index, [strip_ids(plan["replacement"])])
+    _, inserted = read_top(file_id)
     old_index = find_index(inserted, plan["block_id"])
     if old_index != index + 1 or canonical(inserted[index]) != expected:
         raise RuntimeError(
@@ -301,7 +210,7 @@ def apply_plan(file_id, plan, resume_partial=False):
             "排查后用 --resume-partial --apply 恢复"
         ) from exc
 
-    _, verified = read_blocks(file_id)
+    _, verified = read_top(file_id)
     if any(block.get("id") == plan["block_id"] for block in verified):
         raise RuntimeError(f"删除调用后旧块 {plan['block_id']} 仍存在")
     if index >= len(verified) or canonical(verified[index]) != expected:
@@ -333,8 +242,8 @@ def main():
     if args.max_blocks < 1:
         parser.error("--max-blocks 必须大于 0")
 
-    before_doc, before_top = read_blocks(args.file_id)
-    before_attachments = export_attachment_ids(args.file_id)
+    before_doc, before_top = read_top(args.file_id)
+    before_attachments = set(export_attachments(args.file_id))
     plans, expected_top, ignored = plan_changes(before_top, args.resume_partial)
     if len(plans) > args.max_blocks:
         raise RuntimeError(
@@ -355,7 +264,7 @@ def main():
         "before": {
             "marker_tokens": sum(marker_count(block) for block in before_top if block.get("type") in ELIGIBLE_TYPES),
             "bold_text_nodes": bold_text_nodes(before_top),
-            "block_types": count_types(before_top),
+            "block_types": count_blocks(before_top),
             "picture_source_keys": len(picture_source_keys(before_top)),
             "attachments": len(before_attachments),
         },
@@ -371,14 +280,14 @@ def main():
                 file=sys.stderr,
             )
 
-        after_doc, after_top = read_blocks(args.file_id)
-        after_attachments = export_attachment_ids(args.file_id)
+        after_doc, after_top = read_top(args.file_id)
+        after_attachments = set(export_attachments(args.file_id))
         after_plans, _, after_ignored = plan_changes(after_top)
         if after_plans:
             raise RuntimeError(f"修改后仍有 {len(after_plans)} 个可转换目标块")
         if collect_text(after_top) != collect_text(expected_top):
             raise RuntimeError("修改后全文语义文本与预检预期不一致")
-        if count_types(after_top) != count_types(expected_top):
+        if count_blocks(after_top) != count_blocks(expected_top):
             raise RuntimeError("修改后非文本 block 类型计数与预检预期不一致")
         if picture_source_keys(after_top) != picture_source_keys(before_top):
             raise RuntimeError("修改后 picture sourceKey 集合发生变化")
@@ -390,7 +299,7 @@ def main():
             "marker_tokens": sum(marker_count(block) for block in after_top if block.get("type") in ELIGIBLE_TYPES),
             "ignored_marker_tokens": after_ignored,
             "bold_text_nodes": bold_text_nodes(after_top),
-            "block_types": count_types(after_top),
+            "block_types": count_blocks(after_top),
             "picture_source_keys": len(picture_source_keys(after_top)),
             "attachments": len(after_attachments),
         }

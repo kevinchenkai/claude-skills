@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -28,8 +29,27 @@ def cli_binary():
     raise RuntimeError("找不到 wps365-cli；请设置 WPS365_CLI 或安装到 ~/.local/bin")
 
 
+# One argv entry above the OS limit fails with "Argument list too long" (macOS: 1 MB for
+# the whole command line, Linux: 128 KB per entry), so larger bodies go through --file.
+DATA_ARGV_LIMIT = 60_000
+
+
 def cli(*args):
-    proc = subprocess.run([cli_binary(), *args], capture_output=True, text=True)
+    args = list(args)
+    body_file = None
+    if "--data" in args:
+        position = args.index("--data")
+        body = args[position + 1]
+        if len(body.encode("utf-8")) > DATA_ARGV_LIMIT:
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json", delete=False) as out:
+                out.write(body)
+            body_file = out.name
+            args[position:position + 2] = ["--file", body_file]
+    try:
+        proc = subprocess.run([cli_binary(), *args], capture_output=True, text=True)
+    finally:
+        if body_file:
+            os.unlink(body_file)
     if not proc.stdout.strip():
         raise RuntimeError(proc.stderr.strip() or "wps365-cli returned no JSON")
     try:
@@ -114,6 +134,17 @@ def create_blocks(file_id, index, blocks):
     return unb64(response["data"]["result"])
 
 
+def delete_range(file_id, start, end):
+    """Delete top-level blocks [start, end); indexes are read_top() positions (0 = title)."""
+    if not 1 <= start < end:
+        raise ValueError(f"无效的删除区间：[{start}, {end})，第 0 块是原生标题，不能删除")
+    cli(
+        "api", "post", f"/v7/airpage/{file_id}/blocks/delete",
+        "--data", json.dumps({"arg": b64({"blockId": "doc", "startIndex": start, "endIndex": end})}),
+        "-o", "json",
+    )
+
+
 def response_header(headers, *names):
     for name in names:
         match = re.search(rf"^{re.escape(name)}:\s*(.+?)\r?$", headers, re.I | re.M)
@@ -195,6 +226,16 @@ def collect_text(value):
         for item in walk(value)
         if item.get("type") == "text" and isinstance(item.get("content"), str)
     )
+
+
+def count_types(value):
+    """Node counts by type. Integer attrs such as listAttrs.type are not node types."""
+    counts = {}
+    for item in walk(value):
+        kind = item.get("type")
+        if isinstance(kind, str) and kind:
+            counts[kind] = counts.get(kind, 0) + 1
+    return counts
 
 
 def picture_source_keys(value):
@@ -306,6 +347,62 @@ def markdown_lines_outside_fences(lines):
             fence = match[1]
             continue
         yield index, line
+
+
+CHUNK_LIMIT = 17_500
+_LIST_OR_INDENT_RE = re.compile(r"^(?:\s|[-*+][ \t]|\d+[.)][ \t]|\|)")
+
+
+def _pack_sections(lines, starts, limit):
+    chunks = []
+    current = ""
+    boundaries = sorted({0, *starts}) + [len(lines)]
+    for start, end in zip(boundaries, boundaries[1:]):
+        section = "".join(lines[start:end])
+        if current and len((current + section).encode("utf-8")) > limit:
+            chunks.append(current)
+            current = section
+        else:
+            current += section
+    return chunks + [current] if current else chunks
+
+
+def split_markdown(content, limit=CHUNK_LIMIT):
+    """Split Markdown for blocks/convert: at H2 first, then any heading, then blank lines.
+
+    Fenced code, tables and lists are never cut. Raises when one such unit alone is too big.
+    """
+    def h2(lines):
+        return [i for i, line in markdown_lines_outside_fences(lines)
+                if re.match(r"^ {0,3}##(?:[ \t]|[\r\n]|$)", line)]
+
+    def any_heading(lines):
+        return [i for i, line in markdown_lines_outside_fences(lines)
+                if re.match(r"^ {0,3}#{1,6}(?:[ \t]|[\r\n]|$)", line)]
+
+    def paragraphs(lines):
+        outside = dict(markdown_lines_outside_fences(lines))
+        return [i for i, line in outside.items()
+                if line.strip() and not _LIST_OR_INDENT_RE.match(line)
+                and i - 1 in outside and not outside[i - 1].strip()]
+
+    chunks = [content] if content else []
+    for find in (h2, any_heading, paragraphs):
+        pieces = []
+        for chunk in chunks:
+            if len(chunk.encode("utf-8")) <= limit:
+                pieces.append(chunk)
+                continue
+            lines = chunk.splitlines(keepends=True)
+            pieces.extend(_pack_sections(lines, find(lines), limit))
+        chunks = pieces
+    oversized = [len(chunk.encode("utf-8")) for chunk in chunks if len(chunk.encode("utf-8")) > limit]
+    if oversized:
+        raise RuntimeError(
+            f"one code block, table or list exceeds the {limit}-byte conversion limit: {oversized}; "
+            "split it in the source Markdown"
+        )
+    return chunks
 
 
 def markdown_headings(markdown):
