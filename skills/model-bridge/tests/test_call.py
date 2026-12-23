@@ -7,11 +7,13 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import sqlite3
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -51,6 +53,13 @@ if mode == 'timeout':
     proc.stdout.readline()
     print('partial output',flush=True)
     time.sleep(30)
+if mode == 'wait':
+    pathlib.Path(os.environ['FAKE_STOPPED'] + '.pid').write_text(str(os.getpid()))
+    print('partial output',flush=True)
+    time.sleep(30)
+if mode == 'daemon':
+    # CLI 正常结束，但留下一个另起会话、仍占着 stdout/stderr 的后台进程。
+    subprocess.Popen([sys.executable,'-c','import time; time.sleep(8)'],start_new_session=True)
 if mode == 'malformed':
     print('unexpected plain text'); sys.exit(0)
 if mode == 'process-error':
@@ -68,6 +77,10 @@ if mode == 'secret':
     answer = os.environ['ANTHROPIC_AUTH_TOKEN']
 elif mode == 'schema-ok':
     answer = json.dumps({'items': [{'id': 's1', 'label': '正面'}]}, ensure_ascii=False)
+elif mode.startswith('schema-score-'):
+    answer = json.dumps({'items': [{'id': 's1', 'score': int(mode.rsplit('-', 1)[1])}]})
+elif mode == 'schema-prose-refusal':
+    answer = "I can't help with this."
 elif mode == 'schema-bad-enum':
     answer = json.dumps({'items': [{'id': 's1', 'label': '積極'}]}, ensure_ascii=False)
 else:
@@ -122,6 +135,8 @@ elif mode == 'unknown-cost':
 else:
     out = {'type':'result','subtype':'success','is_error':False,
            'session_id':'test-session','result':answer,'usage':{'input_tokens':5}}
+    if mode.startswith('stop-'):
+        out['stopReason' if provider == 'grok' else 'stop_reason'] = mode[5:]
     if '--json-schema' in args and mode == 'schema-ok':
         out['structured_output'] = json.loads(answer)
     print(json.dumps(out))
@@ -176,6 +191,10 @@ if mode == 'transcript-tool' or mode.startswith('image'):
     events.append({'event': 'step_update', 'step_update': {'conversation_id': MAIN, 'step_index': 9, 'state': 'DONE',
                    'step_type': 'subagent', 'tool_name': 'invoke_subagent',
                    'subagent_info': {'subagents': [{'type_name': 'image-generator', 'conversation_id': SUB}]}}})
+if mode == 'audited':
+    logs = home / 'brain' / MAIN / '.system_generated/logs'
+    logs.mkdir(parents=True, exist_ok=True)
+    (logs / 'transcript.jsonl').write_text(json.dumps({'step_index': 1, 'type': 'PLANNER_RESPONSE'}))
 if mode == 'transcript-tool':
     transcript({'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'write_to_file', 'args': {}}]})
 if mode.startswith('image'):
@@ -200,6 +219,14 @@ for e in events:
 print(json.dumps({'event': 'result', 'result': {'conversation_id': MAIN, 'status': 'SUCCESS', 'response': response,
                   'usage': {'input_tokens': 5, 'output_tokens': 2}, 'denied_actions': denied}}))
 """
+
+
+def wait_for(condition, seconds=10):
+    deadline = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() > deadline:
+            raise AssertionError('等待超时')
+        time.sleep(0.02)
 
 
 class CallTests(unittest.TestCase):
@@ -454,6 +481,7 @@ class CallTests(unittest.TestCase):
             (('error', 'x', '', 'Error: 429 Too Many Requests'), 'quota'),
             (('error', 'agy 未登录或登录已过期', '', 'Authentication required.'), 'auth'),
             (('error', '401 Invalid bearer token', '', ''), 'auth'),
+            (('error', 'Not signed in. To authenticate without a browser, run:', '', ''), 'auth'),
             (("error", "Couldn't set model 'grok-4.7': unknown model id", '', ''), 'unknown_model'),
             (('error', 'x', '', 'stream disconnected before completion'), 'transient'),
             (('error', '529 overloaded', '', ''), 'transient'),
@@ -610,6 +638,84 @@ class CallTests(unittest.TestCase):
         self.assertEqual(json.loads(p.stdout)['status'], 'timeout')
         self.assertIn('partial output', (self.output/'stdout.txt').read_text())
         self.assertEqual((self.root/'stopped').read_text(), 'stopped')
+
+    def test_finished_cli_is_not_held_up_by_a_background_process(self):
+        started = time.monotonic()
+        p = self.invoke('claude', mode='daemon')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(json.loads(p.stdout)['text'], 'review completed')
+        self.assertLess(time.monotonic() - started, 4)
+
+    def test_termination_signals_stop_the_cli_and_still_write_a_result(self):
+        pid_file = Path(self.env['FAKE_STOPPED'] + '.pid')
+        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            with self.subTest(signal=number.name):
+                self.output = self.root / number.name
+                if pid_file.exists():
+                    pid_file.unlink()
+                env = dict(self.env, FAKE_PROVIDER='claude', FAKE_MODE='wait')
+                p = subprocess.Popen([sys.executable, str(SCRIPT), 'run', 'claude', '--cli', str(self.cli), '--prompt', 'x',
+                                      '--output-dir', str(self.output)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     text=True, env=env,
+                                     # 从后台任务里跑测试时 SIGINT 会被继承为忽略，这里恢复默认。
+                                     preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+                wait_for(lambda: pid_file.exists() and pid_file.read_text())
+                p.send_signal(number)
+                out, err = p.communicate(timeout=10)
+                self.assertEqual(p.returncode, 128 + number, err)
+                self.assertEqual(json.loads(out)['error_kind'], 'interrupted')
+                result = json.loads((self.output / 'result.json').read_text())
+                self.assertEqual(result['status'], 'interrupted')
+                self.assertIn(number.name, result['error'])
+                self.assertIn('partial output', (self.output / 'stdout.txt').read_text())
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int(pid_file.read_text()), 0)
+
+    def test_model_output_quoted_in_an_error_is_not_read_as_an_http_status(self):
+        schema = self.root / 'schema.json'
+        schema.write_text(json.dumps({'type': 'object', 'properties': {'items': {'type': 'array', 'items': {
+            'type': 'object', 'properties': {'score': {'type': 'integer', 'maximum': 100}}}}}}))
+        for mode, kind in (('schema-score-401', 'invalid_output'), ('schema-score-429', 'invalid_output'),
+                           ('schema-score-500', 'invalid_output'), ('schema-prose-refusal', 'refusal')):
+            with self.subTest(mode=mode):
+                self.output = self.root / mode
+                p = self.invoke('cursor', ['--schema', str(schema)], mode=mode)
+                self.assertEqual((p.returncode, json.loads(p.stdout)['error_kind']), (1, kind))
+
+    def test_abnormal_stop_reason_is_not_success(self):
+        cases = [('claude', 'max_tokens', 'invalid_output'), ('claude', 'refusal', 'refusal'),
+                 ('grok', 'MaxTokens', 'invalid_output'), ('claude', 'end_turn', None), ('grok', 'EndTurn', None)]
+        for provider, reason, kind in cases:
+            with self.subTest(provider=provider, reason=reason):
+                self.output = self.root / (provider + reason)
+                p = self.invoke(provider, mode='stop-' + reason)
+                result = json.loads(p.stdout)
+                self.assertEqual((result['status'], result.get('error_kind')), ('error' if kind else 'ok', kind))
+                self.assertEqual(result['text'], 'review completed')
+
+    def test_every_provider_receives_the_original_text_and_archives_are_redacted(self):
+        lookalike = 'sk-fading-circle-spinner-x'
+        for provider in ('claude', 'codex', 'cursor', 'grok'):
+            with self.subTest(provider=provider):
+                self.output = self.root / provider
+                p = self.invoke(provider, prompt='看看类名 ' + lookalike)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertIn(lookalike, json.loads(self.record.read_text())['prompt'])
+                self.assertIn('疑似密钥', ' '.join(json.loads(p.stdout)['warnings']))
+                self.assertIn('疑似密钥', p.stderr)
+                for file in self.output.glob('*.txt'):
+                    self.assertNotIn(lookalike, file.read_text(), file.name)
+                self.assertFalse((self.output / CALL.GROK_PROMPT_FILE).exists())
+
+    def test_inherited_credential_in_materials_is_refused_before_sending(self):
+        context = self.root / 'env.txt'
+        context.write_text('token=' + self.env['ANTHROPIC_AUTH_TOKEN'])
+        for provider in ('claude', 'grok'):
+            p = self.invoke(provider, ['--context', str(context)])
+            self.assertEqual(p.returncode, 2)
+            self.assertIn('ANTHROPIC_AUTH_TOKEN', p.stderr)
+            self.assertNotIn(self.env['ANTHROPIC_AUTH_TOKEN'], p.stderr)
+        self.assertFalse(self.record.exists() or self.output.exists())
 
     def test_actual_image_required_and_outside_symlink_excluded(self):
         outside = Path(self.env['FAKE_OUTSIDE'])
@@ -848,6 +954,12 @@ class AgyTests(unittest.TestCase):
                 self.assertEqual((process.returncode, result["status"]), (1, "error"))
                 self.assertIn(text, result["error"])
 
+    def test_missing_transcript_is_reported_instead_of_silently_skipping_the_audit(self):
+        result = json.loads(self.invoke("success").stdout)
+        self.assertEqual(result["status"], "ok")
+        self.assertIn("会话转录", " ".join(result["warnings"]))
+        self.assertNotIn("warnings", json.loads(self.invoke("audited").stdout))
+
     def test_not_logged_in_gives_actionable_error(self):
         process = self.invoke("auth")
         result = json.loads(process.stdout)
@@ -993,7 +1105,13 @@ if 'POISON' in prompt:
     sys.exit(1)
 if mode == 'quota':
     print('Error: 429 rate limit reached', file=sys.stderr); sys.exit(1)
+if mode == 'wait':
+    import time
+    pathlib.Path(os.environ['FAKE_LOG'] + '.pid.' + str(os.getpid())).write_text('')
+    time.sleep(30)
 answer = [{'id': i, 'label': '正面'} for i in ids]
+if mode == 'score-401':
+    answer = [{'id': i, 'score': 401 if i == 'x0' else 1} for i in ids]
 if mode == 'drop-first' and calls == 1:
     answer = answer[:-1]
 text = json.dumps({'items': answer} if '--json-schema' in args else answer, ensure_ascii=False)
@@ -1067,6 +1185,46 @@ class BatchTests(unittest.TestCase):
         self.assertTrue(report['stopped'].startswith('quota'))
         self.assertLessEqual(len(self.calls()), 2)  # 并发 2：最多两批各打一次，不重试
         self.assertEqual(report['answered'], 0)
+
+    def test_out_of_range_value_does_not_stop_the_target(self):
+        self.items.write_text('\n'.join(json.dumps({'id': 'x%d' % i, 'text': 't'}) for i in range(12)))
+        schema = self.root / 'item.json'
+        schema.write_text(json.dumps({'type': 'object', 'required': ['id'], 'properties': {
+            'id': {'type': 'string'}, 'score': {'type': 'integer', 'maximum': 100}}}))
+        p, report = self.batch('--item-schema', str(schema), mode='score-401')
+        self.assertEqual((p.returncode, report['stopped'], report['answered']), (1, None, 8))
+        self.assertEqual(list(report['failed_batches']), ['b000'])
+
+    def test_rejected_request_reports_the_reason_and_is_not_retried(self):
+        p = subprocess.run([sys.executable, str(SCRIPT), 'batch', '--items', str(self.items), '--template', str(self.template),
+                            '--model-spec', 'claude:claude-haiku-5-5:ultra:2:4', '--out', str(self.out), '--retries', '3'],
+                           capture_output=True, text=True, env=self.env, timeout=60)
+        report = json.loads(p.stdout)[0]
+        self.assertEqual((p.returncode, report['calls_this_run']), (1, 2))  # 两批各一次，不重试
+        for problem in report['failed_batches'].values():
+            self.assertTrue(problem.startswith('invalid_request'))
+            self.assertIn('--effort 只支持', problem)
+        self.assertFalse(self.log.exists())
+
+    def test_terminated_batch_stops_running_clis_and_can_resume(self):
+        command = [sys.executable, str(SCRIPT), 'batch', '--items', str(self.items), '--template', str(self.template),
+                   '--model-spec', 'claude:claude-haiku-5-5:low:1:4', '--out', str(self.out)]
+        p = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             env=dict(self.env, FAKE_BATCH_MODE='wait'))
+        hung = lambda: list(self.root.glob('calls.log.pid.*'))
+        # 首批含 POISON，会先被拒再拆；等到某个子批真正挂住。
+        wait_for(hung, 20)
+        p.send_signal(signal.SIGTERM)
+        out, err = p.communicate(timeout=20)
+        report = json.loads(out)[0]
+        self.assertEqual(p.returncode, 1, err)
+        self.assertTrue(report['stopped'].startswith('interrupted'), report)
+        for path in hung():
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(path.name.rsplit('.', 1)[1]), 0)
+        p = subprocess.run(command, capture_output=True, text=True, env=self.env, timeout=60)
+        report = json.loads(p.stdout)[0]
+        self.assertEqual((p.returncode, report['answered'], report['refused_ids']), (0, 6, ['x2']))
 
     def test_resume_with_different_inputs_is_refused(self):
         self.batch()

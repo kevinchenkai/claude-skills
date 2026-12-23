@@ -14,6 +14,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime, timezone
@@ -78,7 +79,7 @@ SCHEMA_PROMPT = "输出格式：只输出一个符合下面 JSON Schema 的 JSON
 # error_kind：失败归类，供调用方决定重试、拆批还是停下。顺序即优先级；只看失败信息、stderr，拒绝另看 stdout。
 REFUSAL = re.compile(r'"stop_reason"\s*:\s*"refusal"|anthropic\.com/legal/aup|can.t help with this')
 ERROR_PATTERNS = (
-    ("auth", re.compile(r"Authentication required|\b401\b|Invalid bearer token|not logged in|Please (run|use) \S*login"
+    ("auth", re.compile(r"Authentication required|\b401\b|Invalid bearer token|not (?:logged|signed) in|Please (run|use) \S*login"
                         r"|Unauthorized|invalid[ _]api[ _]key", re.I)),
     ("quota", re.compile(r"\b402\b|\b429\b|rate[ _-]?limit|quota|RESOURCE_EXHAUSTED|usage limit|balance exhausted"
                          r"|insufficient (credits|balance)|out of credits", re.I)),
@@ -87,15 +88,26 @@ ERROR_PATTERNS = (
     ("transient", re.compile(r"\b(500|502|503|504|529)\b|overloaded|Reconnecting|ECONNRESET|connection (reset|refused|closed)"
                              r"|stream disconnected|network error|temporarily unavailable|timed? ?out", re.I)),
 )
-# 批量调用怎样处理各类失败：retry 新开一次尝试；split 二分拆批定位被拒的样本；stop 停掉该目标后续所有批。
+# 批量调用怎样处理各类失败：retry 新开一次尝试；split 二分拆批定位被拒的样本；stop 停掉该目标后续所有批；
+# skip 只放弃这一批：请求本身有问题（参数、大小、疑似凭据），重试结果一样。
 ERROR_ACTIONS = {"transient": "retry", "timeout": "retry", "invalid_output": "retry", "unknown_model": "retry",
                  "other": "retry", "refusal": "split", "auth": "stop", "quota": "stop", "policy": "stop",
-                 "interrupted": "stop"}
+                 "interrupted": "stop", "invalid_request": "skip"}
 CACHE_ROOT_NAME = ".cache/model-bridge"
+GROK_PROMPT_FILE = "prompt-raw.txt"  # Grok 只能从文件读提示词；存档 request.txt 是脱敏的，所以另写原文，跑完即删
 RUN_DIR_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 RUN_DIR_NAME = re.compile(r"(%s)-(\d{8}T\d{6})-[0-9a-f]{8}" % "|".join(PROVIDERS))
 NO_JSON_FAILURE = "未收到预期的 JSON/JSONL 结果；请查看 stdout.txt、stderr.txt 和 CLI 版本。"
 STDERR_REASON_LIMIT = 300
+SECRET_ENV = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD)$")
+SECRET_ENV_BLOCK_LENGTH = 16  # 提示词含这么长的凭据变量原值时拒绝发送；更短的值容易与普通词撞上，只警告
+# 结束原因（小写、只留字母）→ (error_kind, 说明)。有的 CLI 遇到这些情况仍按成功返回。
+ABNORMAL_STOPS = {
+    "maxtokens": ("invalid_output", "回答达到输出上限被截断"), "maxoutputtokens": ("invalid_output", "回答达到输出上限被截断"),
+    "length": ("invalid_output", "回答达到输出上限被截断"),
+    "modelcontextwindowexceeded": ("invalid_output", "回答因上下文窗口用尽被截断"),
+    "refusal": ("refusal", "模型拒绝回答"), "contentfilter": ("refusal", "回答被内容过滤器拦截"),
+}
 
 
 class CallError(Exception):
@@ -104,15 +116,28 @@ class CallError(Exception):
 
 def redact(text):
     for name, value in os.environ.items():
-        if value and len(value) >= 6 and re.search(r"(KEY|TOKEN|SECRET|PASSWORD)$", name):
+        if value and len(value) >= 6 and SECRET_ENV.search(name):
             text = text.replace(value, "[REDACTED]")
     return re.sub(r"\b(?:sk-|xai-)[A-Za-z0-9_-]{16,}", "[REDACTED]", text)
 
 
-def private_write(path, text):
+def private_write(path, text, raw=False):
+    """默认脱敏后存档；raw=True 只用于目标 CLI 要读的输入，脱敏会悄悄改掉用户的材料。"""
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
-        stream.write(redact(text))
+        stream.write(text if raw else redact(text))
+
+
+def check_outgoing(provider, text):
+    """各家收到的都是原文，不改写。含当前环境里的凭据原值时拒绝；只是形似密钥时返回警告。"""
+    leaked = sorted(name for name, value in os.environ.items()
+                    if SECRET_ENV.search(name) and len(value) >= SECRET_ENV_BLOCK_LENGTH and value in text)
+    if leaked:
+        raise CallError("提示词或材料里有环境变量 %s 的原值，未发送；请从材料中去掉凭据。" % ", ".join(leaked))
+    if redact(text) != text:
+        return ["提示词或材料里有疑似密钥的内容，已原样发给 %s；本地存档 request.txt 里显示为 [REDACTED]。"
+                "若是真凭据，请尽快更换。" % provider]
+    return []
 
 
 def identity_ok(provider, help_text):
@@ -305,38 +330,99 @@ def build_command(args, cli, run_dir, workspace, model, effort, prompt, schema=N
     if args.provider == "grok":
         return [cli, "--model", model, "--reasoning-effort", effort, "--output-format", "json",
                 "--cwd", str(workspace), "--permission-mode", "plan", "--no-subagents",
-                "--disable-web-search", "--prompt-file", str(run_dir / "request.txt")], None
+                "--disable-web-search", "--prompt-file", str(run_dir / GROK_PROMPT_FILE)], None
     # Prompt stays on stdin so it is not visible in the process list or capped by ARG_MAX.
     return [cli, "-p", "--model", model, "--mode", "ask", "--trust", "--output-format", "json",
             "--workspace", str(workspace)], prompt
 
 
-def run_process(command, stdin_text, cwd, env, timeout):
+class SignalGuard:
+    """收到 SIGINT/SIGTERM/SIGHUP 时先收掉子 CLI、写完结果再退出；否则子 CLI 会成为孤儿继续消耗额度。
+
+    armed 期间（等子进程时）抛 KeyboardInterrupt 打断等待；其余时间只记下信号，免得打断创建子进程或写结果。
+    """
+    SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+    def __init__(self, on_signal=None):
+        self.received, self.armed, self.on_signal, self.previous = None, False, on_signal, {}
+
+    def install(self):
+        if threading.current_thread() is threading.main_thread():
+            for number in self.SIGNALS:
+                if signal.getsignal(number) != signal.SIG_IGN:  # nohup 等有意忽略的信号保持忽略
+                    self.previous[number] = signal.signal(number, self.handle)
+
+    def restore(self):
+        for number, handler in self.previous.items():
+            signal.signal(number, handler)
+        self.previous = {}
+
+    def handle(self, number, _frame):
+        if self.received is not None:
+            return
+        self.received = number
+        if self.on_signal:
+            self.on_signal(number)
+        if self.armed:
+            self.armed = False
+            raise KeyboardInterrupt
+
+
+def terminate_group(process, grace=3):
+    """先 SIGTERM，宽限后 SIGKILL，直到进程组里没有存活成员。"""
+    for number in (signal.SIGTERM, signal.SIGKILL):
+        deadline = time.monotonic() + grace
+        try:
+            os.killpg(process.pid, number)
+            while time.monotonic() < deadline:
+                process.poll()
+                os.killpg(process.pid, 0)
+                time.sleep(0.02)
+        except (ProcessLookupError, PermissionError):
+            # 组已不存在；macOS 对只剩僵尸进程的组返回 EPERM，而不是 ESRCH。
+            break
+    process.poll()
+
+
+def read_capture(stream):
+    # 用 pread 而不是 seek：仍在运行的后台进程与我们共享文件偏移，移动它会让后续写入覆盖开头。
+    size, chunks, offset = os.fstat(stream.fileno()).st_size, [], 0
+    while offset < size:
+        block = os.pread(stream.fileno(), size - offset, offset)
+        if not block:
+            break
+        chunks.append(block)
+        offset += len(block)
+    return b"".join(chunks).decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def run_process(command, stdin_text, cwd, env, timeout, guard=None):
+    """输出写进匿名临时文件，只等主进程退出：用管道的话，CLI 留下的后台进程占着管道会让已完成的调用等到超时。"""
+    guard = guard or SignalGuard()
     start = time.monotonic()
-    process = subprocess.Popen(command, stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                               encoding="utf-8", errors="replace", cwd=str(cwd), env=env,
-                               start_new_session=True)
-    timed_out = False
-    interrupted = False
-    try:
-        out, err = process.communicate(stdin_text, timeout=timeout)
-    except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
-        timed_out = isinstance(exc, subprocess.TimeoutExpired)
-        interrupted = not timed_out
+    timed_out = interrupted = False
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        process = subprocess.Popen(command, stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
+                                   stdout=out, stderr=err, cwd=str(cwd), env=env, start_new_session=True)
         try:
-            os.killpg(process.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-        try:
-            out, err = process.communicate(timeout=3)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            out, err = process.communicate()
-    return {"stdout": redact(out), "stderr": redact(err), "exit_code": process.returncode,
+            guard.armed = True
+            if guard.received is not None:
+                raise KeyboardInterrupt
+            process.communicate(stdin_text.encode("utf-8") if stdin_text is not None else None, timeout=timeout)
+            guard.armed = False
+        except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+            guard.armed = False
+            timed_out = isinstance(exc, subprocess.TimeoutExpired)
+            interrupted = not timed_out
+            # 被信号打断时，调用方可能很快补一个 SIGKILL，所以少等一会儿，先保证收掉子 CLI、写出结果。
+            terminate_group(process, 1 if interrupted else 3)
+            if process.stdin and not process.stdin.closed:
+                try:
+                    process.stdin.close()
+                except OSError:
+                    pass
+        stdout, stderr = read_capture(out), read_capture(err)
+    return {"stdout": redact(stdout), "stderr": redact(stderr), "exit_code": process.returncode,
             "timed_out": timed_out, "interrupted": interrupted,
             "duration_seconds": round(time.monotonic() - start, 3)}
 
@@ -478,9 +564,23 @@ def parse_json_object(text):
     return None
 
 
-def classify_error(status, failure, stdout, stderr):
+def abnormal_stop(values):
+    """CLI 按成功返回、但结束原因表明回答不完整或被拒：返回 (error_kind, 说明)，正常时 (None, None)。"""
+    for value in reversed(values):
+        reason = value.get("stop_reason") or value.get("stopReason")
+        if isinstance(reason, str):
+            kind, detail = ABNORMAL_STOPS.get(re.sub(r"[^a-z]", "", reason.lower()), (None, None))
+            return kind, "%s（stop_reason=%s），不能当作完整答案；已有内容见 response.txt。" % (detail, reason) if kind else None
+    return None, None
+
+
+def classify_error(status, failure, stdout, stderr, kind=None):
+    """kind 是脚本自己判定失败时给出的类别，直接采用；关键字只用来归类 CLI 的报错，
+    否则失败说明里引用的模型输出（如 score=401）会被当成 HTTP 状态码。"""
     if status in ("timeout", "interrupted"):
         return status
+    if kind:
+        return kind
     failure = failure or ""
     if REFUSAL.search(failure) or REFUSAL.search(stdout or "") or failure.startswith("agy 报告请求被 Gemini 过滤器拦截"):
         return "refusal"
@@ -596,33 +696,33 @@ def copy_agy_images(home, sources, artifact_dir, started_ns, finished_ns):
 
 
 def agy_failure(task, text, stderr, info, transcript_tools):
-    """agy 常在失败时仍报告 SUCCESS；逐项显式识别。返回 (failure, warnings)。"""
+    """agy 常在失败时仍报告 SUCCESS；逐项显式识别。返回 (failure, error_kind, warnings)。"""
     warnings = []
     if "Authentication required" in (stderr or ""):
-        return "agy 未登录或登录已过期：请在终端运行 agy 完成登录（脚本不会、也不能代为授权）。", warnings
+        return "agy 未登录或登录已过期：请在终端运行 agy 完成登录（脚本不会、也不能代为授权）。", "auth", warnings
     if "returning partial output" in (stderr or ""):
-        return "agy 因打印超时只返回了部分输出，不能当作完整答案。", warnings
+        return "agy 因打印超时只返回了部分输出，不能当作完整答案。", "invalid_output", warnings
     head = (text or "").lstrip()
     if head.startswith(AGY_BLOCKED_PREFIX):
-        return "agy 报告请求被 Gemini 过滤器拦截（常为误拦；status 仍显示 SUCCESS，已按失败处理）。", warnings
+        return "agy 报告请求被 Gemini 过滤器拦截（常为误拦；status 仍显示 SUCCESS，已按失败处理）。", "refusal", warnings
     if head.startswith("<truncated"):
-        return "agy 的回复只是截断标记，没有实际内容；请缩小材料后重试。", warnings
+        return "agy 的回复只是截断标记，没有实际内容；请缩小材料后重试。", "invalid_output", warnings
     used = set(info["tools"]) | set(transcript_tools)
     allowed = AGY_IMAGE_TOOLS if task == "image" else AGY_TEXT_TOOLS
     soft = AGY_IMAGE_WARN_TOOLS if task == "image" else frozenset()
     bad = sorted(used - allowed - soft)
     if bad:
         return ("agy 使用了任务不允许的工具：%s。agy 无头模式不是只读（会真的写文件、执行命令、联网），"
-                "按越权处理，请检查工作目录与外部副作用。" % ", ".join(bad)), warnings
+                "按越权处理，请检查工作目录与外部副作用。" % ", ".join(bad)), "policy", warnings
     if used & soft:
         warnings.append("agy 想自己执行命令：%s（取图由脚本完成，已忽略）。" % (
             "; ".join(info["commands"]) or ", ".join(sorted(used & soft))))
     if info["denied_actions"]:
         names = ", ".join(sorted({str(d.get("display_name") or d.get("action")) for d in info["denied_actions"]}))
         if task != "image":
-            return "agy 有被拒绝的动作（%s）：回答可能不完整，已按失败处理。" % names, warnings
+            return "agy 有被拒绝的动作（%s）：回答可能不完整，已按失败处理。" % names, "policy", warnings
         warnings.append("agy 有被拒绝的动作：" + names)
-    return None, warnings
+    return None, None, warnings
 
 
 def parse_response(provider, raw, answer_path):
@@ -741,6 +841,14 @@ def validate_image_sources(artifacts, generated_dir, started_ns, finished_ns, re
 
 
 def run(args):
+    guard = SignalGuard()
+    try:
+        return run_once(args, guard)
+    finally:
+        guard.restore()
+
+
+def run_once(args, guard):
     try:
         depth = int(os.environ.get(DEPTH_KEY, "0"))
     except ValueError:
@@ -792,6 +900,7 @@ def run(args):
     schema = load_schema(args)
     artifact_dir = run_dir / "artifacts"
     prompt = make_prompt(args, artifact_dir, schema)
+    warnings = check_outgoing(args.provider, prompt + ("\n" + json.dumps(schema, ensure_ascii=False) if schema is not None else ""))
     if args.provider == "agy":
         workspace = run_dir / "work"
     else:
@@ -804,7 +913,7 @@ def run(args):
                           "claude_auth": args.claude_auth if args.provider == "claude" else None,
                           "claude_settings": args.claude_settings if args.provider == "claude" else None,
                           "schema": schema is not None, "prompt_characters": len(prompt), "stdin": stdin_text is not None,
-                          "output_dir": str(run_dir), "dry_run": True}, ensure_ascii=False, indent=2))
+                          "output_dir": str(run_dir), "warnings": warnings, "dry_run": True}, ensure_ascii=False, indent=2))
         return 0
     env = os.environ.copy()
     env[DEPTH_KEY] = str(depth + 1)
@@ -843,19 +952,31 @@ def run(args):
         workspace.mkdir(mode=0o700)
     private_write(run_dir / "request.txt", prompt)
     if schema is not None:
-        private_write(run_dir / "schema.json", json.dumps(schema, ensure_ascii=False, indent=2) + "\n")
+        private_write(run_dir / "schema.json", json.dumps(schema, ensure_ascii=False, indent=2) + "\n", raw=True)
     print("调用 %s；结果目录：%s；超时：%ss" % (args.provider, run_dir, args.timeout), file=sys.stderr, flush=True)
+    for warning in warnings:
+        print("警告：" + warning, file=sys.stderr, flush=True)
+    guard.install()
     started_ns = time.time_ns()
+    raw_prompt = run_dir / GROK_PROMPT_FILE
     try:
-        process = run_process(command, stdin_text, workspace, env, args.timeout)
+        if args.provider == "grok":
+            private_write(raw_prompt, prompt, raw=True)
+        process = run_process(command, stdin_text, workspace, env, args.timeout, guard)
     except OSError as exc:
         process = {"stdout": "", "stderr": redact(str(exc)), "exit_code": None,
                    "timed_out": False, "interrupted": False, "duration_seconds": 0}
+    finally:
+        if raw_prompt.exists():
+            raw_prompt.unlink()
     finished_ns = time.time_ns()
     private_write(run_dir / "stdout.txt", process["stdout"])
     private_write(run_dir / "stderr.txt", process["stderr"])
     text, usage, session, failure = parse_response(args.provider, process["stdout"], run_dir / "answer.txt")
-    agy_info, warnings, conversation_ids, used_tools = None, [], [], set()
+    kind = None  # 脚本自己判定的失败类别；CLI 报的错留空，交给 classify_error
+    if not failure and process["exit_code"] == 0:
+        kind, failure = abnormal_stop(json_objects(process["stdout"]))
+    agy_info, conversation_ids, used_tools = None, [], set()
     if args.provider == "claude":
         warnings += claude_cli_warnings(usage, process["stderr"])
     structured = None
@@ -864,30 +985,37 @@ def run(args):
         problems = schema_errors(structured, schema) if structured is not None else []
         if structured is None:
             failure = "要求了 --schema，但回答不是 JSON 对象；原文见 response.txt。"
+            kind = "refusal" if REFUSAL.search(text) else "invalid_output"
         elif problems:
-            structured, failure = None, "要求了 --schema，但回答不符合：" + "；".join(problems)
+            structured, failure, kind = None, "要求了 --schema，但回答不符合：" + "；".join(problems), "invalid_output"
     if args.provider == "agy":
         _, _, _, _, agy_info = parse_agy(json_objects(process["stdout"]))
         conversation_ids = ([session] if session else []) + agy_info["subagents"]
         home = agy_home(env)
-        transcript_tools, sources, _ = agy_transcripts(home, conversation_ids)
+        transcript_tools, sources, audited = agy_transcripts(home, conversation_ids)
         used_tools = set(agy_info["tools"]) | transcript_tools
         if not (process["timed_out"] or process["interrupted"]):
-            specific, agy_warnings = agy_failure(args.task, text, process["stderr"], agy_info, transcript_tools)
+            specific, specific_kind, agy_warnings = agy_failure(args.task, text, process["stderr"], agy_info, transcript_tools)
             warnings += agy_warnings
-            failure = specific or failure
+            if specific:
+                failure, kind = specific, specific_kind
+            if not audited:
+                warnings.append("没有找到 agy 的会话转录（%s 下），越权审计只覆盖了事件流；若 agy 升级改变了内部路径，"
+                                "需更新本脚本。" % (home / "brain"))
             if args.task == "image" and not failure and process["exit_code"] == 0:
                 try:
                     copy_agy_images(home, sources, artifact_dir, started_ns, finished_ns)
                 except CallError as exc:
-                    failure = str(exc)
+                    failure, kind = str(exc), "invalid_output"
     artifacts = image_artifacts(artifact_dir) if args.task == "image" else []
     for artifact in artifacts:
         Path(artifact["path"]).chmod(0o600)
     if process["timed_out"]:
         status, code, failure = "timeout", 124, "调用超时，已终止本次进程组；未自动重试。"
     elif process["interrupted"]:
-        status, code, failure = "interrupted", 130, "调用被中断；未自动重试。"
+        number = guard.received or signal.SIGINT
+        status, code = "interrupted", 128 + number
+        failure = "调用被中断（%s），已终止本次进程组；未自动重试。" % signal.Signals(number).name
     elif process["exit_code"] != 0 or failure:
         status, code = "error", 1
         # Keep a parsed JSON/JSONL error. Stderr replaces only the generic message.
@@ -907,7 +1035,7 @@ def run(args):
             else:
                 validate_image_sources(artifacts, generated_dir, started_ns, finished_ns, reference_hashes)
         except CallError as exc:
-            status, code, failure = "error", 1, str(exc)
+            status, code, failure, kind = "error", 1, str(exc), "invalid_output"
         else:
             status, code = "ok", 0
     else:
@@ -921,7 +1049,7 @@ def run(args):
               "process_exit_code": process["exit_code"], "duration_seconds": process["duration_seconds"],
               "output_dir": str(run_dir), "command": display_command}
     if status != "ok":
-        result["error_kind"] = classify_error(status, failure, process["stdout"], process["stderr"])
+        result["error_kind"] = classify_error(status, failure, process["stdout"], process["stderr"], kind)
     if schema is not None:
         result["json"] = structured if status == "ok" else None
     cost = estimate_cost(model, usage)
@@ -996,6 +1124,16 @@ def batch_answers(record, ids):
     return got, None
 
 
+def child_error(stderr):
+    """run 拒绝请求时在 stderr 末行写 {"status": "error", "error": …}；其他情况取末行原文。"""
+    last = next((line.strip() for line in reversed((stderr or "").splitlines()) if line.strip()), "")
+    try:
+        value = json.loads(last)
+    except ValueError:
+        value = None
+    return redact(str(value["error"]) if isinstance(value, dict) and value.get("error") else last)[:STDERR_REASON_LIMIT]
+
+
 class BatchRunner:
     def __init__(self, args, spec, items, template, schema_path):
         self.args, self.spec, self.template, self.schema_path = args, spec, template, schema_path
@@ -1003,6 +1141,7 @@ class BatchRunner:
         self.stop = None
         self.refused, self.failed, self.calls, self.cost = {}, {}, 0, 0.0
         self.lock = threading.Lock()
+        self.active, self.cancelled = set(), False
         self.batches = [items[i:i + spec["batch"]] for i in range(0, len(items), spec["batch"])]
 
     def attempts(self, key):
@@ -1038,18 +1177,46 @@ class BatchRunner:
             command += ["--claude-settings", self.args.claude_settings, "--claude-auth", self.args.claude_auth]
         if self.spec["provider"] == "codex":
             command += ["--codex-config", self.args.codex_config]
-        try:
-            subprocess.run(command, capture_output=True, text=True, timeout=self.args.timeout + 120)
-        except subprocess.TimeoutExpired:
-            pass
+        exit_code, stderr = self.spawn(command)
         try:
             record = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            record = {"status": "missing", "error_kind": "other", "error": "run 没有写出 result.json：%s" % run_dir}
+            # 退出码 2 是 run 在调用模型前就拒绝了请求，原因只在 stderr。
+            reason = child_error(stderr)
+            record = {"status": "missing", "error_kind": "invalid_request", "error": reason} if exit_code == 2 else {
+                "status": "missing", "error_kind": "other",
+                "error": "run 没有写出 result.json（退出码 %s）：%s；stderr 末行：%s" % (exit_code, run_dir, reason)}
         with self.lock:
             self.calls += 1
             self.cost += (record.get("cost_estimate") or {}).get("usd") or 0
         return record
+
+    def spawn(self, command):
+        with self.lock:  # 与 cancel 互斥：取消之后不会再有新的子进程漏掉
+            if self.cancelled:
+                raise BatchStop(self.stop)
+            process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                       text=True, encoding="utf-8", errors="replace")
+            self.active.add(process)
+        try:
+            _, stderr = process.communicate(timeout=self.args.timeout + 120)
+        except subprocess.TimeoutExpired:
+            process.terminate()  # 让 run 自己收掉子 CLI；直接 SIGKILL 会留下孤儿
+            try:
+                _, stderr = process.communicate(timeout=15)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                _, stderr = process.communicate()
+        finally:
+            with self.lock:
+                self.active.discard(process)
+        return process.returncode, stderr
+
+    def cancel(self, reason):
+        with self.lock:
+            self.cancelled, self.stop = True, reason
+            for process in self.active:
+                process.terminate()
 
     def solve(self, key, items):
         """一批样本：完成则返回答案；被拒则二分拆批，直到定位到单条；可重试的失败按 --retries 重试。"""
@@ -1071,10 +1238,12 @@ class BatchRunner:
             kind = record.get("error_kind") or "invalid_output"
             action = ERROR_ACTIONS.get(kind, "retry")
             if action == "stop":
-                self.stop = "%s：%s" % (kind, (record.get("error") or "")[:200])
+                self.stop = self.stop or "%s：%s" % (kind, (record.get("error") or "")[:200])
                 raise BatchStop(self.stop)
             if action == "split":
                 refused = True
+                break
+            if action == "skip":
                 break
         if refused:
             if len(items) == 1:
@@ -1166,8 +1335,18 @@ def batch(args):
         runner = BatchRunner(args, spec, items, template, schema_path)
         runner.dir.mkdir(exist_ok=True, mode=0o700)
         runners.append(runner)
-    with ThreadPoolExecutor(max_workers=len(runners)) as pool:
-        results = list(pool.map(lambda r: r.run(), runners))
+
+    def cancel_all(number):
+        for runner in runners:
+            runner.cancel("interrupted：batch 收到 %s；用同样参数重跑可续上。" % signal.Signals(number).name)
+
+    guard = SignalGuard(cancel_all)
+    guard.install()
+    try:
+        with ThreadPoolExecutor(max_workers=len(runners)) as pool:
+            results = list(pool.map(lambda r: r.run(), runners))
+    finally:
+        guard.restore()
     summary = []
     for runner, answers in zip(runners, results):
         (out / (runner.spec["tag"] + ".json")).write_text(

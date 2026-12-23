@@ -29,12 +29,14 @@ python3 "$BRIDGE" batch --items items.jsonl --template template.txt \
 | --- | --- | --- |
 | `transient` / `timeout` / `invalid_output` / `unknown_model` / `other` | 重试（`--retries`，默认 1 次） | 格式不对、id 不齐（缺、多、重复）、不符合 schema 都算 `invalid_output` |
 | `refusal` | **不重试，二分拆批** | 直到定位到单条，记进 `refused_ids`，其余条目照常拿到结果 |
+| `invalid_request` | 不重试，只放弃这一批 | 调用模型前就被拒：参数错误、材料超限、含凭据、找不到 CLI；原因写在报告的 `failed_batches` |
 | `quota` / `auth` / `policy` | **停掉该目标的后续批** | 其他目标不受影响；agy 限额时报告里提示用 `agy-switch` 换账号后重跑续上 |
 
 拒绝是实际遇到过的：Haiku 5.5 的安全过滤会因为一条普通样本拦下整批（10-08 cls 实验里 `train-169` 是一道化学文本翻译题，
 报 `can't help with this … [bio]`），重试结果一样。以前的写法会丢掉整批 25 条，现在只丢这一条。
 
 **续跑**：用同样参数重跑同一个 `--out`，已完成的批（包括拆分后的子批）直接跳过，被拒的不再打。
+中途收到 Ctrl-C / SIGTERM 时会终止正在跑的 CLI、写出已完成的结果和报告（`stopped` 以 `interrupted` 开头），之后可照样续跑。
 样本、模板、schema 或某个目标的批大小变了会拒绝续跑（`manifest.json` 校验），换一个 `--out`。
 
 **清理**：结果是交付物，留在 `--out`；各次调用在 CLI 里留下的东西（agy 会话、Claude 空项目目录）

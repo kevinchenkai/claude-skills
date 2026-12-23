@@ -125,7 +125,7 @@ python3 "$SKILL_DIR/scripts/call.py" run agy --task image --image /absolute/path
 `--mode plan` 与 `--sandbox` 在无头下都拦不住，权限由用户级 `~/.gemini/antigravity-cli/settings.json` 决定，
 脚本无法按次收紧。所以脚本这样限制：只在本次结果目录下的独立 `work/` 中运行，**拒绝 `--workspace`**；
 文本任务提示词禁用一切工具，并用事件流与会话转录审计——用了 `finish/wait` 以外的任何工具都按越权失败
-（副作用已发生，须检查 `work/`）；不要把不可信材料交给 agy 评审。
+（副作用已发生，须检查 `work/`）；找不到会话转录时 `warnings` 会说明审计只覆盖了事件流。不要把不可信材料交给 agy 评审。
 
 agy 在多种失败下仍报告 `SUCCESS`，脚本逐项识别并按失败处理：未登录、被 Gemini 过滤器误拦、
 回复只是 `<truncated …>` 标记、打印超时的部分输出、有被拒绝的动作。
@@ -175,7 +175,11 @@ SHA-256 还须匹配 Codex 内部 `generated_images` 目录中本次运行期间
   Codex 不在 PATH 时探测桌面 App 内置 CLI；不要修改用户 Shell 配置。
 - **输入与日志会含项目材料**：仅提交与任务相关且允许交给目标服务的材料，
   不把 `.env`、凭据或无关私有文件当评审上下文。记录默认权限为目录 0700、文件 0600。
-  错误输出脱敏是尽力处理，不将运行日志提交 Git。
+  错误输出脱敏是尽力处理，不将运行日志提交 Git。各家收到的都是原文，只有存档脱敏：
+  材料含环境里凭据变量的原值（≥16 字符）时拒绝发送；只是形似密钥（`sk-…`/`xai-…`）时照发并写进 `warnings`。
+- **调用方的超时要比 `--timeout` 长**：脚本默认等 600 秒，而 Claude Code 的 Bash 默认 120 秒就会终止命令；
+  出图、grok high、长评审请放宽工具超时或放后台运行。脚本收到 SIGTERM/SIGHUP/Ctrl-C 会先终止子 CLI 并写好 `result.json`
+  （`status=interrupted`），但被 SIGKILL 时做不到。
 - **超时不代表没计费**：超时返回 124 并终止本次进程组；中断不自动重跑。
   CLI 内部守护进程/后台会话可能不在进程组内，必要时按其官方状态命令核查。
 

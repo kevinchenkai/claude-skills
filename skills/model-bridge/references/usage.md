@@ -206,7 +206,7 @@ prompt 不进入 argv，不会出现在进程列表里，也不受操作系统�
 
 每次创建独立的 `~/.cache/model-bridge/<provider>-<UTC>-<random>/`：
 
-- `request.txt`：最终提交的任务与材料。
+- `request.txt`：最终提交的任务与材料（脱敏后的存档；目标 CLI 收到的是原文。Grok 从临时的 `prompt-raw.txt` 读原文，跑完即删）。
 - `stdout.txt` / `stderr.txt`：CLI 原始输出，经尽力脱敏。
 - `response.txt`：抽取出的最终答案；Codex 另保留 `answer.txt`。
 - `result.json`：`status`、`text`、`error`、`usage`、`session_id`、`artifacts` 与运行元数据。
@@ -216,13 +216,16 @@ prompt 不进入 argv，不会出现在进程列表里，也不受操作系统�
 - 用了 `--schema` 时有 `json`（解析后的对象，失败为 null）和 `schema.json`；价目表里有的模型有 `cost_estimate`。
 - 失败时有 `error_kind`：`refusal`（Claude 安全拒绝、agy 过滤器拦截）、`quota`（402/429/额度/限流）、`auth`（未登录/401）、
   `unknown_model`、`transient`（5xx、过载、断线）、`timeout`、`interrupted`、`invalid_output`（无 JSON、无答案、
-  不符合 schema、图片无法证明来源）、`policy`（agy 越权）、`other`。按失败信息和 stderr 的关键字归类，是尽力判断；
+  不符合 schema、图片无法证明来源、达到输出上限被截断）、`policy`（agy 越权）、`other`。脚本自己判定的失败直接带类别；
+  CLI 报的错按失败信息和 stderr 的关键字归类，是尽力判断；
   拒绝重试无效，限额/认证需要人处理，`batch` 据此决定拆批、重试还是停下。
 - Codex 文本任务带 `--ephemeral`：会话不写 `~/.codex/sessions`、不进 Codex 历史；`session_id` 仍是本次 thread id。
   图片任务不加（来源校验依赖 `generated_images/<thread-id>`，`--ephemeral` 下是否照常写入未验证）。
 
 退出码：0 成功；1 模型/CLI/输出/图片产物失败；2 参数、路径或 CLI 身份错误；
-124 超时；130 运行中 Ctrl-C 中断。超时/中断终止本次进程组，不自动重试。
+124 超时；130 / 143 / 129 运行中收到 Ctrl-C / SIGTERM / SIGHUP。超时/中断终止本次进程组并写 `result.json`，不自动重试。
+CLI 主进程退出即视为结束，不等它留下的后台进程（输出写进临时文件而非管道）。
+CLI 按成功返回、但 `stop_reason` 是 `max_tokens`、`refusal` 等时按失败处理，已有内容仍在 `text` 里。
 CLI 自身的网络重试、后台守护进程和服务器端计费由目标 CLI 管理。
 “一次调用”是一次新 CLI 任务，可能包含多轮推理、工具调用和服务请求。
 
@@ -306,7 +309,7 @@ python3 skills/model-bridge/scripts/call.py run codex \
 ```
 
 离线测试以假 CLI 验证实际进程边界：各家参数与输出、材料不被 shell 展开、
-认证继承、嵌套拦截、超时终止子进程、错误不冒充成功、结果目录不覆盖、
+认证继承、嵌套拦截、超时与信号终止子进程、后台进程不拖住结果、错误不冒充成功、结果目录不覆盖、
 尽力脱敏、真实图片与伪造路径区分；agy 另有越权工具、转录来源、过滤器/部分输出/未登录等失败形态；
 不调用模型、不消耗额度。
 
