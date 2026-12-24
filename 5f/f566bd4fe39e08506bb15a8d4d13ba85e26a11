@@ -1,0 +1,25 @@
+README.md
+  s_476f5f2a110ae3::t_f2e970825530de 13,28,336
+skills/gpu-llm-service-ops/SKILL.md
+  s_476f5f2a110ae3::t_9dca2f5eabe4f5 4,27,31,162,168
+skills/gpu-llm-service-ops/references/yolo.md
+  s_476f5f2a110ae3::t_37baa55c40b543 1-71
+skills/gpu-llm-service-ops/scripts/yolo_run.py
+  s_476f5f2a110ae3::t_7de4826c73cdd0 1-97
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.2",
+  "base_commit_sha": "5ff566bd4fe39e08506bb15a8d4d13ba85e26a11",
+  "prompts": {},
+  "sessions": {
+    "s_476f5f2a110ae3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "89f22e73-ff30-41a3-b748-22a5bd1ce196",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Kevin <kevinchenkai@126.com>"
+    }
+  }
+}
